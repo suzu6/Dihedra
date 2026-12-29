@@ -1,0 +1,52 @@
+# Dihedra
+
+Click atoms in a molecular dynamics trajectory, and get the publication figure of how they move.
+
+> Early prototype. The name, the file format and the API may still change.
+
+1. Open a trajectory (`.xyz`, extended XYZ or `.pdb`), or a single structure.
+2. Click 2, 3 or 4 atoms to track a distance, an angle or a dihedral over all frames.
+3. Click a point in the time series or a basin in the free-energy map to see that moment in 3D.
+4. Export the structure, time series, distributions, free-energy map and g(r) as one SVG or 600 dpi PNG, at the printed width of a journal column.
+
+## Run
+
+Needs Node 22.18 or later.
+
+```sh
+npm ci
+npm run dev      # http://127.0.0.1:5178
+npm test
+npm run bench    # reading and analysis speed on this machine
+```
+
+## Without a browser
+
+The view, the measurements and the layout are one JSON file, which the app shows and accepts. Node draws the same figure from it, without a GPU, so a script or an AI agent can edit a figure and reproduce it.
+
+```sh
+node cli/dihedra.ts info examples/ala2.dtrj
+node cli/dihedra.ts measure examples/ala2.dtrj 4,6,8,14 6,8,14,16 > angles.csv
+node cli/dihedra.ts figure examples/ala2.dtrj examples/ramachandran.json -o figure.svg
+```
+
+Atom indices are 0-based, as in ASE.
+
+## What the numbers mean
+
+- Distances, angles and dihedrals follow the chain of atoms you picked, using the nearest periodic image at every step. This is exact for skewed cells too. For two atoms that are not in one molecule, the distance is the one to the nearest copy.
+- Dihedrals run from −180° to 180° with the IUPAC sign. Their mean and spread are circular.
+- The free energy is −kT ln P of the raw histogram. No Jacobian is removed, and bins that were never visited stay white. It says nothing about convergence.
+- ± is the standard deviation over frames. Frames are correlated, so it is not an error bar.
+- g(r) stops at half the smallest cell width.
+- XYZ files do not say how much time lies between frames. The axis counts frames until you enter the interval.
+
+## Limits
+
+- No XTC, DCD or TRR yet. The number and order of atoms must stay the same in every frame.
+- All frames are held in memory, at 12 bytes per atom and frame.
+- Bonds come from distances and are searched for up to 60,000 atoms. Larger systems are drawn as spheres.
+
+## Examples
+
+Both were computed for this repository with OpenMM and `examples/simulate.py`: alanine dipeptide at 300 K with Amber14, in implicit solvent (OBC2) and in TIP3P-FB water, one frame per ps. They are too short for converged free energies. The starting structure comes from [openmmtools](https://github.com/choderalab/openmmtools) (MIT).

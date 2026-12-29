@@ -1,0 +1,19 @@
+{
+  "name": "dihedra",
+  "version": "0.0.1",
+  "description": "From clicking atoms in an MD trajectory to a publication figure.",
+  "type": "module",
+  "license": "MIT",
+  "private": true,
+  "engines": { "node": ">=22.18" },
+  "bin": { "dihedra": "cli/dihedra.ts" },
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test 'test/*.test.ts'",
+    "build": "node build.mjs",
+    "dev": "node build.mjs --serve",
+    "bench": "node bench/bench.ts"
+  },
+  "devDependencies": { "@types/node": "^22.0.0", "esbuild": "^0.25.0", "typescript": "^5.9.0" }
+}
