@@ -1,5 +1,6 @@
 import { NeedsTopology, nodeFile } from '../src/node.ts'
-import { openSource, readTopology, rdfFrom, type FrameSource, type Spec, type Topology, type Trajectory } from '../src/index.ts'
+import { ADSORPTION_PANELS } from '../src/spec.ts'
+import { adsorption, openSource, readTopology, rdfFrom, type FrameSource, type Spec, type Topology, type Trajectory } from '../src/index.ts'
 
 /** Notes that no longer hold once another file says what the atoms are. */
 const NAMELESS = /gives atom types but no elements|is called C\./
@@ -43,4 +44,10 @@ export async function sparse(s: FrameSource): Promise<Trajectory & { load(i: num
 export async function rdfOf(s: FrameSource, { rdf }: Spec['figure']) {
   const it = rdfFrom(s, ...rdf.pair, { rmax: rdf.rmax })
   try { for (;;) { const r = await it.next(); if (r.done) return r.value } } catch (e) { return e as Error }
+}
+
+/** What the adsorption panels of a figure need, or why there is nothing to show. Undefined when the figure has none. */
+export async function adsorptionFor(s: FrameSource, { adsorption: options, figure }: Spec) {
+  if (!options || !figure.panels.some(p => ADSORPTION_PANELS.includes(p))) return undefined
+  try { return await adsorption(s, options) } catch (e) { return e as Error }
 }

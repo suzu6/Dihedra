@@ -1,7 +1,8 @@
 import type { Measurement, Trajectory } from './core/types.ts'
 import { kindOf } from './core/measure.ts'
+import { ADSORPTION_DEFAULTS, DZ, type AdsorptionOptions } from './core/adsorption.ts'
 
-export type PanelKind = 'structure' | 'timeseries' | 'distribution' | 'fes' | 'rdf'
+export type PanelKind = 'structure' | 'timeseries' | 'distribution' | 'fes' | 'rdf' | 'heights' | 'coverage' | 'profile' | 'tilt'
 export type View = {
   /** Rows are the screen axes right, up and towards the viewer, in world coordinates. */
   rotation: number[]
@@ -32,12 +33,16 @@ export type Spec = {
   /** Time between stored frames. Without it the axis counts frames, because XYZ does not say. */
   time?: { perFrame: number; unit: string }
   measurements: Measurement[]
+  /** Molecules on a surface. Without it there are no adsorption panels. */
+  adsorption?: AdsorptionOptions
   view: View
   figure: FigureOptions
 }
 
-export const PANELS: PanelKind[] = ['structure', 'timeseries', 'distribution', 'fes', 'rdf']
+export const PANELS: PanelKind[] = ['structure', 'timeseries', 'distribution', 'fes', 'rdf', 'heights', 'coverage', 'profile', 'tilt']
+export const ADSORPTION_PANELS: PanelKind[] = ['heights', 'coverage', 'profile', 'tilt']
 export const MAX_MEASUREMENTS = 4
+export const MAX_TRACKS = 3
 
 /** Fills in defaults and refuses values that would fail later. Input is untrusted: it may come from a file or an AI. */
 export function normalizeSpec(raw: unknown, t: Trajectory): Spec {
@@ -60,9 +65,24 @@ export function normalizeSpec(raw: unknown, t: Trajectory): Spec {
     kindOf(out)
     return out
   })
+  const list = (v: unknown, what: string, ok: (x: any) => boolean, why: string, max = Infinity): any[] => (Array.isArray(v) && v.length <= max && v.every(ok) ? [...new Set(v)] : fail(`${what} must be a list of ${why}.`))
+  let adsorption: AdsorptionOptions | undefined
+  if (s.adsorption !== undefined && s.adsorption !== null) {
+    const a = s.adsorption, D = ADSORPTION_DEFAULTS, S = a.surface ?? 'auto', X = a.axis ?? 'auto'
+    const local = (v: unknown, what: string): number[] => { const l = list(v, what, x => Number.isInteger(x) && x >= 0 && x < t.n, 'atom numbers within the molecule, from 0'); return l.length ? l : fail(`${what} is empty.`) }
+    adsorption = {
+      surface: S === 'auto' ? S : S.elements ? { elements: list(S.elements, 'adsorption.surface.elements', x => t.symbols.includes(x), 'elements in this file') } : S.resnames ? { resnames: list(S.resnames, 'adsorption.surface.resnames', x => !!t.resnames?.includes(x), 'residue names in this file') } : fail('adsorption.surface must be "auto", {"elements": […]} or {"resnames": […]}.'),
+      ...(a.species === undefined ? {} : { species: String(a.species) }),
+      sides: pick(a.sides, D.sides, ['both', 'top', 'bottom'], 'adsorption.sides'),
+      cutoff: a.cutoff === undefined || a.cutoff === 'auto' ? 'auto' : +(Math.round(num(a.cutoff, 5, 0.5, 30, 'adsorption.cutoff') / DZ) * DZ).toFixed(1),
+      axis: typeof X === 'object' ? { from: local(X.from, 'adsorption.axis.from'), to: local(X.to, 'adsorption.axis.to') } : pick<'auto' | 'long' | 'normal'>(X, 'auto', ['auto', 'long', 'normal'], 'adsorption.axis'),
+      start: Math.round(num(a.start, 0, 0, t.frames.length - 1, 'adsorption.start')),
+      track: list(a.track ?? [], 'adsorption.track', x => Number.isInteger(x) && x >= 0 && x < t.n, `at most ${MAX_TRACKS} atoms`, MAX_TRACKS),
+    }
+  }
   const v = s.view ?? {}, f = s.figure ?? {}
   const auto = fit(t)
-  const panels = f.panels ?? ['structure', 'timeseries', 'distribution', 'fes']
+  const panels = f.panels ?? (adsorption ? ['structure', ...(measurements.length ? ['timeseries'] : []), ...ADSORPTION_PANELS] : ['structure', 'timeseries', 'distribution', 'fes'])
   if (!Array.isArray(panels) || !panels.every((p: any) => PANELS.includes(p))) fail(`figure.panels may contain ${PANELS.join(', ')}.`)
   const heavy = [...new Set(t.symbols)]
   const pair = f.rdf?.pair ?? (heavy.includes('O') ? ['O', 'O'] : [heavy[0], heavy[0]])
@@ -72,6 +92,7 @@ export function normalizeSpec(raw: unknown, t: Trajectory): Spec {
     frame: Math.round(num(s.frame, 0, 0, t.frames.length - 1, 'frame')),
     ...(s.time ? { time: { perFrame: num(s.time.perFrame, 1, 1e-12, 1e12, 'time.perFrame'), unit: String(s.time.unit ?? 'ps').slice(0, 12) } } : {}),
     measurements,
+    ...(adsorption ? { adsorption } : {}),
     view: {
       rotation: vec(v.rotation, [1, 0, 0, 0, 1, 0, 0, 0, 1], 'view.rotation'),
       center: vec(v.center, auto.center, 'view.center'),

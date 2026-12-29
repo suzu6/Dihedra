@@ -1,5 +1,6 @@
 import type { Cell, Measurement } from '../core/types.ts'
 import type { Rdf, RdfOptions } from '../core/rdf.ts'
+import { AdsorptionAnalyzer, planAdsorption, type Adsorption, type AdsorptionOptions, type Plan } from '../core/adsorption.ts'
 import { rdfFrom } from '../core/rdf.ts'
 import { findBonds } from '../core/bonds.ts'
 import { frames, type FrameSource } from '../core/source.ts'
@@ -16,6 +17,9 @@ export type Requests = {
   /** Every measurement at every frame. Progress brings the values found since the last one. */
   series: { ask: { measurements: Measurement[] }; answer: null; progress: { from: number; values: Float64Array[] } }
   rdf: { ask: { pair: [string, string]; opts: RdfOptions }; answer: Rdf; progress: number }
+  /** What is surface and what is molecule, decided from the first frame, or the reason why there is no surface. */
+  surface: { ask: { surface: AdsorptionOptions['surface'] }; answer: Plan | { none: string }; progress: never }
+  adsorption: { ask: { options: AdsorptionOptions }; answer: Adsorption; progress: number }
   symbols: { ask: { symbols: string[] }; answer: null; progress: never }
   bonds: { ask: { pos: Float32Array<ArrayBuffer>; cell: Cell | null }; answer: Uint32Array<ArrayBuffer>; progress: never }
 }
@@ -27,6 +31,12 @@ type Port = { postMessage(m: unknown, transfer: Transferable[]): void; onmessage
 export function serve(port: Port): void {
   let source: FrameSource | null = null, symbols: string[] = []
   const cancelled = new Set<number>()
+  const plans = new Map<string, Plan | Error>()
+  const planOf = async (surface: AdsorptionOptions['surface']): Promise<Plan | Error> => {
+    const k = JSON.stringify(surface), s = need()
+    if (!plans.has(k)) { const f = await s.read(0); try { plans.set(k, planAdsorption(s, f.pos, f.cell, { surface })) } catch (e) { plans.set(k, e as Error) } }
+    return plans.get(k)!
+  }
   const need = () => { if (!source) throw new Error('No file is open.'); return source }
   const pause = () => new Promise<void>(r => setTimeout(r))
   type Do = { [K in Name]: (ask: Requests[K]['ask'], tell: (p: Requests[K]['progress']) => void, stop: () => boolean) => Promise<[Requests[K]['answer'], Transferable[]?]> }
@@ -37,7 +47,7 @@ export function serve(port: Port): void {
       try {
         const s = await openSource(main, { topology: names && (await readTopology(names)), onProgress: tell })
         await source?.close?.()
-        source = s
+        source = s; plans.clear()
         const { n, symbols, names: a, resnames, length, warnings } = s
         return [{ n, symbols, names: a, resnames, length, warnings, files: [main.name, ...(names ? [names.name] : [])] }]
       } catch (e) { if (e instanceof NeedsTopology) return [{ needsTopology: main.name }]; throw e }
@@ -69,6 +79,18 @@ export function serve(port: Port): void {
         if (r.done) return [r.value]
         if (performance.now() - last > 60) { tell(r.value); await pause(); last = performance.now(); if (stop()) throw new Error('Cancelled.') }
       }
+    },
+    async surface({ surface }) { const p = await planOf(surface); return [p instanceof Error ? { none: p.message } : p] },
+    async adsorption({ options }, tell, stop) {
+      const s = need(), plan = await planOf(options.surface)
+      if (plan instanceof Error) throw plan
+      const a = new AdsorptionAnalyzer(s, await s.read(0), s.length, options, plan)
+      let last = performance.now()
+      for await (const f of frames(s)) {
+        a.add(f)
+        if (performance.now() - last > 100) { tell((f.index + 1) / s.length); await pause(); last = performance.now(); if (stop()) throw new Error('Cancelled.') }
+      }
+      return [a.result()]
     },
     async symbols(a) { symbols = a.symbols; return [null] },
     async bonds({ pos, cell }) { const b = findBonds(pos, symbols, cell) as Uint32Array<ArrayBuffer>; return [b, [b.buffer]] },

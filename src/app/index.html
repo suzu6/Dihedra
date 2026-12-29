@@ -21,7 +21,7 @@
       <canvas id="gl" tabindex="0" aria-label="分子の3D表示。ドラッグで回転、クリックで原子を選択"></canvas>
       <svg id="over" aria-hidden="true"></svg>
       <div id="hint">ドラッグで回転、ホイールで拡大、Shift+ドラッグで移動。原子を2〜4個クリックすると測れます。</div>
-      <div id="pick" hidden><span id="picktext"></span><button id="track" class="main">追跡する</button><button id="clear">選択を解除</button></div>
+      <div id="pick" hidden><span id="picktext"></span><button id="track" class="main">追跡する</button><button id="trackheight" hidden></button><button id="clear">選択を解除</button></div>
     </div>
     <div id="play">
       <button id="run" aria-label="再生">再生</button>
@@ -41,6 +41,27 @@
   <section id="side" aria-label="測定">
     <h2 class="bar">測定</h2>
     <div id="list"></div>
+    <div id="ads" hidden>
+      <h2 class="bar">表面吸着<small id="ads-now"></small></h2>
+      <div id="ads-opts">
+        <div class="field">表面の元素 <span id="ads-elements"></span><small>選ばなければ自動</small></div>
+        <label class="field ads-ok">分子 <select id="ads-species"></select></label>
+        <label class="field ads-ok">面 <select id="ads-sides"><option value="both">近い方の面</option><option value="top">上の面だけ</option><option value="bottom">下の面だけ</option></select></label>
+        <span class="field ads-ok"><label for="ads-cutoff">しきい値</label> <input id="ads-cutoff" type="number" min="0.5" max="30" step="0.1"> Å <button id="ads-auto">自動</button></span>
+        <label class="field ads-ok">平均の開始 <input id="ads-start" type="number" min="0" step="any"> <span id="ads-unit"></span></label>
+        <label class="field ads-ok">傾きの軸 <select id="ads-axis"><option value="auto">自動</option><option value="long">長軸</option><option value="normal">分子面の法線</option></select></label>
+      </div>
+      <p id="ads-note"></p>
+      <div class="ads-ok">
+        <h2 class="bar">表面からの高さと吸着数<small>色が濃いほど分子が多い所。クリックかドラッグでその時刻へ</small></h2>
+        <div id="ads-time"></div>
+        <p id="ads-help"></p>
+        <div id="ads-pair">
+          <div><h2 class="bar">高さごとの密度<small>山が吸着層</small></h2><div id="ads-density"></div></div>
+          <div><h2 class="bar">吸着した分子の傾き<small>破線はでたらめな向き</small></h2><div id="ads-tilt"></div></div>
+        </div>
+      </div>
+    </div>
     <div id="stripwrap"><h2 class="bar">時系列<small>クリックかドラッグでその時刻へ</small><small id="scan" role="status"></small></h2><div id="strips"></div></div>
     <div id="mapwrap"><h2 class="bar">自由エネルギー図<small>クリックでその形へ</small></h2><div id="mapbody"><div id="map"></div><p id="maphelp"></p></div></div>
   </section>

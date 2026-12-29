@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } fr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { atomTable, bonding, describe, findBonds, fromTrajectory, measureAll, parseAny, parseAtoms, parseXyz, series, type Trajectory } from '../src/index.ts'
+import { atomTable, bonding, buildFigure, describe, findBonds, fromTrajectory, measureAll, normalizeSpec, parseAny, parseAtoms, parseXyz, series, type Trajectory } from '../src/index.ts'
 import { decode } from './gif.ts'
 import { formula, molecules } from '../src/core/molecules.ts'
 
@@ -146,12 +146,31 @@ test('characters outside the bundled font are reported', () => {
   assert.match(JSON.parse(run('figure', ALA, spec, '-o', join(tmp, 'ja.png'), '--dpi', '72').out).notes[0], /not in the bundled font/)
 })
 
-test('an SVG refuses a crowded structure and names the way out, a PNG draws it', () => {
+test('an SVG leaves out a crowded structure and names the way out, a PNG draws it', () => {
   const p = join(tmp, 'big.xyz'), spec = join(tmp, 'big.json')
   writeFileSync(p, `8000\n\n${Array.from({ length: 8000 }, (_, i) => `Cu ${(i % 20) * 2.5} ${(Math.floor(i / 20) % 20) * 2.5} ${Math.floor(i / 400) * 2.5}`).join('\n')}\n`)
   writeFileSync(spec, '{"figure":{"panels":["structure"]}}')
-  assert.match(run('figure', p, spec, '-o', join(tmp, 'big.svg')).err, /A \.png may show 200000/)
-  assert.equal(run('figure', p, spec, '-o', join(tmp, 'big.png'), '--dpi', '72').code, 0)
+  assert.match(JSON.parse(run('figure', p, spec, '-o', join(tmp, 'big.svg')).out).notes[0], /^Left out: .*A \.png may show 200000/)
+  assert.deepEqual(JSON.parse(run('figure', p, spec, '-o', join(tmp, 'big.png'), '--dpi', '72').out).notes, [])
+})
+
+test('molecules on a surface: read frame by frame, the figure is the one made from memory, and it moves in a GIF', () => {
+  const CO2 = 'examples/co2-graphene.dtrj', spec = 'examples/adsorption.json', svg = join(tmp, 'co2.svg'), t = load(CO2)
+  const r = JSON.parse(run('figure', CO2, spec, '-o', svg).out)
+  const fig = buildFigure(t, normalizeSpec(JSON.parse(readFileSync(join(root, spec), 'utf8')), t))
+  assert.equal(readFileSync(svg, 'utf8'), fig.svg)
+  assert.equal(r.caption, fig.caption)
+  // Without the structure, only the line at the frame can differ between the pictures.
+  const plots = join(tmp, 'co2.json'), gif = join(tmp, 'co2.gif')
+  writeFileSync(plots, '{"adsorption":{},"figure":{"panels":["heights","coverage"]}}')
+  const g = JSON.parse(run('figure', CO2, plots, '-o', gif, '--frames', '0:300:150', '--dpi', '72').out), { pictures } = decode(readFileSync(gif))
+  assert.deepEqual([g.pictures, pictures.length, g.notes], [2, 2, []])
+  assert.notDeepEqual(pictures[0], pictures[1])
+  // Without a surface, a figure keeps its other panels, and the report says why these are missing.
+  writeFileSync(plots, '{"adsorption":{},"figure":{"panels":["structure","heights"]}}')
+  const none = run('figure', ALA, plots, '-o', join(tmp, 'none.svg'))
+  assert.equal(none.code, 0)
+  assert.match(JSON.parse(none.out).notes[0], /^Left out: Adsorption needs the unit cell/)
 })
 
 test('the input is never overwritten', () => {
