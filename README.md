@@ -35,7 +35,7 @@ node cli/dihedra.ts figure examples/ala2.dtrj examples/ramachandran.json -o figu
 
 - `info` and `atoms` find the indices, so nobody has to guess them.
 - `measure` with `-o` reports which atoms were measured, by name, whether they are bonded, and the mean and spread. Read it to catch a wrong index. Without `-o`, the CSV goes to stdout.
-- `figure` writes `.svg` or `.png`. `--dpi 150` is enough for an agent to look at its own figure; the default, 600, is for print. The PNG uses a font that comes with this repository, so it looks the same on every computer. An SVG shows up to 6,000 atoms and a PNG up to 200,000.
+- `figure` writes `.svg`, `.png` or `.gif`. A GIF shows the figure over time, and a line in the time series marks the frame: `-o a.gif --frames 0:100 --fps 5`. `--dpi 150` is enough for an agent to look at its own figure; the default, 600, is for print. The PNG uses a font that comes with this repository, so it looks the same on every computer. An SVG shows up to 6,000 atoms and a PNG up to 200,000.
 - Every command reads its files, writes its result and keeps nothing, so the same input gives the same output.
 - Results go to stdout, warnings and errors to stderr. The exit code is 1 for wrong input and 2 for a wrong command.
 - Bonds and molecules are guessed from distances in the first frame.

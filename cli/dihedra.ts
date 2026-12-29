@@ -2,6 +2,7 @@
 import { createReadStream } from 'node:fs'
 import { open, readFile, realpath, writeFile } from 'node:fs/promises'
 import { parseArgs } from 'node:util'
+import { parseFrames, toGif } from './movie.ts'
 import { toPng } from './png.ts'
 import { atomTable, buildFigure, describe, isPacked, measureAll, normalizeSpec, parseAny, parseAtoms, readXyz, type Trajectory } from '../src/index.ts'
 
@@ -12,15 +13,18 @@ const USAGE = `Usage:
   dihedra measure <trajectory> <i,j[,k[,l]]> …          2 atoms: distance, 3: angle, 4: dihedral; CSV to stdout
       -o <file.csv>        write the CSV there, and print a JSON report to check the result
   dihedra spec    <trajectory> [<i,j[,k[,l]]> …]        a complete figure spec with every default, as JSON to edit
-  dihedra figure  <trajectory> <spec.json> -o fig.png   the same figure as the app, as .svg or .png, and a JSON report
-      --dpi <number>       resolution of a PNG, 600 if not given; 150 is enough to look at
+  dihedra figure  <trajectory> <spec.json> -o fig.png   the same figure as the app, and a JSON report
+      -o ends in .svg, .png or .gif. A GIF shows the figure over time, with the frame marked in the time series
+      --dpi <number>       600 for .png and 100 for .gif if not given; 150 is enough to look at
+      --frames <a:b:step>  frames of a GIF, b not included; if not given, evenly spread and at most 200
+      --fps <number>       pictures per second of a GIF, 1 to 50, 10 if not given
 
 Trajectories: .xyz (plain or extended), .pdb, .dtrj. Atoms and frames are 0-based. Lengths are in angstrom, angles in degrees.
 Results go to stdout, warnings and errors to stderr. Exit code 0: done, 1: the input is wrong, 2: the command is wrong.`
 
-const PNG_ATOMS = 200_000
+const PIXEL_ATOMS = 200_000
 class UsageError extends Error {}
-const OPTIONS: Record<string, string[]> = { info: [], atoms: ['molecule', 'element', 'name', 'resname'], measure: ['output'], spec: ['output'], figure: ['output', 'dpi'] }
+const OPTIONS: Record<string, string[]> = { info: [], atoms: ['molecule', 'element', 'name', 'resname'], measure: ['output'], spec: ['output'], figure: ['output', 'dpi', 'frames', 'fps'] }
 
 async function load(path: string): Promise<Trajectory> {
   if (/\.(xtc|trr|dcd|nc|netcdf|h5|gro|lammpstrj)$/i.test(path)) throw new Error(`${path}: this format cannot be read yet. Convert it to extended XYZ or a multi-model PDB first, for example with MDAnalysis or MDTraj.`)
@@ -44,7 +48,7 @@ async function main(argv: string[]): Promise<void> {
   const string = { type: 'string' } as const
   let args
   try {
-    args = parseArgs({ args: argv, allowPositionals: true, options: { output: { ...string, short: 'o' }, molecule: string, element: string, name: string, resname: string, dpi: string, help: { type: 'boolean', short: 'h' } } })
+    args = parseArgs({ args: argv, allowPositionals: true, options: { output: { ...string, short: 'o' }, molecule: string, element: string, name: string, resname: string, dpi: string, frames: string, fps: string, help: { type: 'boolean', short: 'h' } } })
   } catch (e) { throw new UsageError((e as Error).message) }
   const { values, positionals: [cmd, path, ...rest] } = args
   if (values.help) { console.log(USAGE); return }
@@ -57,10 +61,13 @@ async function main(argv: string[]): Promise<void> {
   if ((cmd === 'info' || cmd === 'atoms') && rest.length) throw new UsageError(`${cmd} takes one trajectory, but also got "${rest.join(' ')}".`)
   if (values.molecule !== undefined && !/^\d+$/.test(values.molecule)) throw new UsageError(`--molecule must be a number from 0, not "${values.molecule}".`)
 
-  const png = /\.png$/i.test(values.output ?? '')
-  if (cmd === 'figure' && !png && !/\.svg$/i.test(values.output!)) throw new UsageError(`figure writes .svg or .png, not "${values.output}".`)
-  if (values.dpi !== undefined && !png) throw new UsageError('--dpi is only for .png. An SVG has no resolution.')
-  const dpi = values.dpi === undefined ? 600 : /^\d+$/.test(values.dpi) ? +values.dpi : NaN
+  const type = cmd === 'figure' ? /\.(svg|png|gif)$/i.exec(values.output!)?.[1].toLowerCase() : undefined
+  if (cmd === 'figure' && !type) throw new UsageError(`figure writes .svg, .png or .gif, not "${values.output}".`)
+  if (values.dpi !== undefined && type === 'svg') throw new UsageError('--dpi is only for .png and .gif. An SVG has no resolution.')
+  for (const k of ['frames', 'fps'] as const) if (values[k] !== undefined && type !== 'gif') throw new UsageError(`--${k} is only for .gif.${k === 'frames' ? ' For one picture, set "frame" in the spec.' : ''}`)
+  const fps = values.fps === undefined ? 10 : /^\d+(\.\d+)?$/.test(values.fps) ? +values.fps : NaN
+  if (!(fps >= 1 && fps <= 50)) throw new UsageError(`--fps must be a number from 1 to 50, not "${values.fps}".`)
+  const dpi = values.dpi === undefined ? (type === 'gif' ? 100 : 600) : /^\d+$/.test(values.dpi) ? +values.dpi : NaN
   if (!(dpi >= 30 && dpi <= 2400)) throw new UsageError(`--dpi must be a whole number from 30 to 2400, not "${values.dpi}".`)
 
   const t = await load(path)
@@ -86,16 +93,25 @@ async function main(argv: string[]): Promise<void> {
     if (values.output) await save(values.output, json, [path])
     else process.stdout.write(json)
   } else {
-    const spec = await readFile(rest[0], 'utf8').then(JSON.parse).catch(e => { throw new Error(`${rest[0]}: ${e.message}`) })
-    // Pixels do not grow with the number of atoms, so a PNG may show far more of them than an SVG.
-    let fig
-    try { fig = buildFigure(t, normalizeSpec(spec, t), png ? { atomLimit: PNG_ATOMS } : {}) } catch (e) {
-      throw /shows more than/.test((e as Error).message) && !png ? new Error(`${(e as Error).message} A .png may show ${PNG_ATOMS}.`) : e
+    const raw = await readFile(rest[0], 'utf8').then(JSON.parse).catch(e => { throw new Error(`${rest[0]}: ${e.message}`) })
+    const spec = normalizeSpec(raw, t)
+    let fig, img, more: Record<string, unknown> = {}
+    if (type === 'gif') {
+      const { frames, notes } = parseFrames(values.frames, t.frames.length)
+      img = await toGif(t, spec, frames, fps, dpi, PIXEL_ATOMS)
+      fig = img.fig
+      img.notes.push(...notes)
+      more = { pictures: frames.length, firstFrame: frames[0], lastFrame: frames.at(-1), fps: img.fps }
+    } else {
+      // Pixels do not grow with the number of atoms, so a PNG may show far more of them than an SVG.
+      try { fig = buildFigure(t, spec, type === 'png' ? { atomLimit: PIXEL_ATOMS } : {}) } catch (e) {
+        throw /shows more than/.test((e as Error).message) && type === 'svg' ? new Error(`${(e as Error).message} A .png may show ${PIXEL_ATOMS}.`) : e
+      }
+      if (type === 'png') img = await toPng(fig, dpi)
     }
-    const img = png ? await toPng(fig, dpi) : null
-    await save(values.output!, img?.png ?? fig.svg, [path, rest[0]])
+    await save(values.output!, img?.data ?? fig.svg, [path, rest[0]])
     console.log(JSON.stringify({
-      output: values.output, widthMm: fig.widthMm, heightMm: +fig.heightMm.toFixed(1), ...(img ? { pixels: [img.width, img.height], dpi } : {}),
+      output: values.output, widthMm: fig.widthMm, heightMm: +fig.heightMm.toFixed(1), ...(img ? { pixels: img.pixels, dpi } : {}), ...more,
       caption: fig.caption, notes: [...t.warnings, ...fig.notes.map(n => `Left out: ${n}`), ...(img?.notes ?? [])],
     }, null, 2))
   }
