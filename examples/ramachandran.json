@@ -1,0 +1,8 @@
+{
+  "time": { "perFrame": 1, "unit": "ps" },
+  "measurements": [
+    { "label": "φ", "atoms": [4, 6, 8, 14] },
+    { "label": "ψ", "atoms": [6, 8, 14, 16] }
+  ],
+  "figure": { "width": 178, "panels": ["structure", "fes", "distribution", "timeseries"] }
+}
