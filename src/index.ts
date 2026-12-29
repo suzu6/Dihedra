@@ -1,5 +1,6 @@
 export * from './core/types.ts'
 export * from './core/parse.ts'
+export { fromTrajectory, frames, seriesFrom, toTrajectory, type Frame, type FrameRange, type FrameSource } from './core/source.ts'
 export { series, value, kindOf } from './core/measure.ts'
 export { summary, density, freeEnergy } from './core/stats.ts'
 export { rdf } from './core/rdf.ts'
