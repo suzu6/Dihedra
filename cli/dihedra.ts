@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-import { createReadStream } from 'node:fs'
-import { open, readFile, realpath, writeFile } from 'node:fs/promises'
+import { readFile, realpath, writeFile } from 'node:fs/promises'
 import { parseArgs } from 'node:util'
-import { parseFrames, toGif } from './movie.ts'
+import { parseFrames, parseRange, toGif } from './movie.ts'
+import { openTrajectory, rdfOf, sparse } from './open.ts'
 import { toPng } from './png.ts'
-import { atomTable, buildFigure, describe, isPacked, measureAll, normalizeSpec, parseAny, parseAtoms, readXyz, type Trajectory } from '../src/index.ts'
+import { atomTable, bonding, buildFigure, checkNames, describe, measureAll, NAMES_WARNING, normalizeSpec, parseAtoms, seriesFrom } from '../src/index.ts'
 
 const USAGE = `Usage:
   dihedra info    <trajectory>                          what the file contains, as JSON
@@ -12,6 +12,7 @@ const USAGE = `Usage:
       --molecule <number>  --element <symbol>  --name <atom name>  --resname <residue name>
   dihedra measure <trajectory> <i,j[,k[,l]]> …          2 atoms: distance, 3: angle, 4: dihedral; CSV to stdout
       -o <file.csv>        write the CSV there, and print a JSON report to check the result
+      --frames <a:b:step>  only these frames, b not included
   dihedra spec    <trajectory> [<i,j[,k[,l]]> …]        a complete figure spec with every default, as JSON to edit
   dihedra figure  <trajectory> <spec.json> -o fig.png   the same figure as the app, and a JSON report
       -o ends in .svg, .png or .gif. A GIF shows the figure over time, with the frame marked in the time series
@@ -19,21 +20,16 @@ const USAGE = `Usage:
       --frames <a:b:step>  frames of a GIF, b not included; if not given, evenly spread and at most 200
       --fps <number>       pictures per second of a GIF, 1 to 50, 10 if not given
 
-Trajectories: .xyz (plain or extended), .pdb, .dtrj. Atoms and frames are 0-based. Lengths are in angstrom, angles in degrees.
+  --top <file>             for every command: a GRO, PDB, PSF, XYZ or LAMMPS data file that names the atoms.
+                           XTC, TRR and DCD need one, because they hold only coordinates
+
+Trajectories: XYZ (plain or extended), PDB, GRO, XTC, TRR, DCD, LAMMPS text dump, XDATCAR, DTRJ. They are read one frame at a
+time, so they may be larger than memory (not PDB and DTRJ). Atoms and frames are 0-based. Lengths are in angstrom, angles in degrees.
 Results go to stdout, warnings and errors to stderr. Exit code 0: done, 1: the input is wrong, 2: the command is wrong.`
 
 const PIXEL_ATOMS = 200_000
 class UsageError extends Error {}
-const OPTIONS: Record<string, string[]> = { info: [], atoms: ['molecule', 'element', 'name', 'resname'], measure: ['output'], spec: ['output'], figure: ['output', 'dpi', 'frames', 'fps'] }
-
-async function load(path: string): Promise<Trajectory> {
-  if (/\.(xtc|trr|dcd|nc|netcdf|h5|gro|lammpstrj)$/i.test(path)) throw new Error(`${path}: this format cannot be read yet. Convert it to extended XYZ or a multi-model PDB first, for example with MDAnalysis or MDTraj.`)
-  const fh = await open(path)
-  const head = new Uint8Array(8)
-  await fh.read(head, 0, 8, 0)
-  await fh.close()
-  return isPacked(head) || !/\.(ext)?xyz$/i.test(path) ? parseAny(await readFile(path), path) : readXyz(createReadStream(path, { highWaterMark: 1 << 20 }))
-}
+const OPTIONS: Record<string, string[]> = { info: ['top'], atoms: ['top', 'molecule', 'element', 'name', 'resname'], measure: ['top', 'output', 'frames'], spec: ['top', 'output'], figure: ['top', 'output', 'dpi', 'frames', 'fps'] }
 
 /** Writes a result, but never over one of the files it was made from. */
 async function save(out: string, data: string | Uint8Array, inputs: string[]): Promise<void> {
@@ -48,7 +44,7 @@ async function main(argv: string[]): Promise<void> {
   const string = { type: 'string' } as const
   let args
   try {
-    args = parseArgs({ args: argv, allowPositionals: true, options: { output: { ...string, short: 'o' }, molecule: string, element: string, name: string, resname: string, dpi: string, frames: string, fps: string, help: { type: 'boolean', short: 'h' } } })
+    args = parseArgs({ args: argv, allowPositionals: true, options: { top: string, output: { ...string, short: 'o' }, molecule: string, element: string, name: string, resname: string, dpi: string, frames: string, fps: string, help: { type: 'boolean', short: 'h' } } })
   } catch (e) { throw new UsageError((e as Error).message) }
   const { values, positionals: [cmd, path, ...rest] } = args
   if (values.help) { console.log(USAGE); return }
@@ -64,57 +60,85 @@ async function main(argv: string[]): Promise<void> {
   const type = cmd === 'figure' ? /\.(svg|png|gif)$/i.exec(values.output!)?.[1].toLowerCase() : undefined
   if (cmd === 'figure' && !type) throw new UsageError(`figure writes .svg, .png or .gif, not "${values.output}".`)
   if (values.dpi !== undefined && type === 'svg') throw new UsageError('--dpi is only for .png and .gif. An SVG has no resolution.')
-  for (const k of ['frames', 'fps'] as const) if (values[k] !== undefined && type !== 'gif') throw new UsageError(`--${k} is only for .gif.${k === 'frames' ? ' For one picture, set "frame" in the spec.' : ''}`)
+  if (cmd === 'figure') for (const k of ['frames', 'fps'] as const) if (values[k] !== undefined && type !== 'gif') throw new UsageError(`--${k} is only for .gif.${k === 'frames' ? ' For one picture, set "frame" in the spec.' : ''}`)
   const fps = values.fps === undefined ? 10 : /^\d+(\.\d+)?$/.test(values.fps) ? +values.fps : NaN
   if (!(fps >= 1 && fps <= 50)) throw new UsageError(`--fps must be a number from 1 to 50, not "${values.fps}".`)
   const dpi = values.dpi === undefined ? (type === 'gif' ? 100 : 600) : /^\d+$/.test(values.dpi) ? +values.dpi : NaN
   if (!(dpi >= 30 && dpi <= 2400)) throw new UsageError(`--dpi must be a whole number from 30 to 2400, not "${values.dpi}".`)
 
-  const t = await load(path)
-  if (cmd === 'info') {
-    console.log(JSON.stringify(describe(t), null, 2))
-  } else if (cmd === 'atoms') {
-    const { molecule, element, name, resname } = values
-    const rows = atomTable(t, { molecule: molecule === undefined ? undefined : +molecule, element, name, resname })
-    process.stdout.write(['index,element,name,resname,molecule,bonded', ...rows.map(r => [r.index, r.element, csvCell(r.name), csvCell(r.resname), r.molecule, r.bonded.join(' ')].join(','))].join('\n') + '\n')
-    if (!rows.length) console.error('Warning: no atom passes all filters together.')
-  } else if (cmd === 'measure') {
-    const { csv, report } = measureAll(t, rest.map(a => parseAtoms(a, t.n)))
-    if (values.output) {
-      await save(values.output, csv, [path])
-      console.log(JSON.stringify({ output: values.output, ...report }, null, 2))
-    } else {
-      process.stdout.write(csv)
-      for (const n of report.notes) console.error(`Warning: ${n}`)
-      for (const m of report.measurements) console.error(`${m.column}: mean ${m.mean}, SD ${m.sd}`)
-    }
-  } else if (cmd === 'spec') {
-    const json = JSON.stringify(normalizeSpec({ measurements: rest.map(a => ({ label: a.replaceAll(',', '-'), atoms: parseAtoms(a, t.n) })) }, t), null, 2) + '\n'
-    if (values.output) await save(values.output, json, [path])
-    else process.stdout.write(json)
-  } else {
-    const raw = await readFile(rest[0], 'utf8').then(JSON.parse).catch(e => { throw new Error(`${rest[0]}: ${e.message}`) })
-    const spec = normalizeSpec(raw, t)
-    let fig, img, more: Record<string, unknown> = {}
-    if (type === 'gif') {
-      const { frames, notes } = parseFrames(values.frames, t.frames.length)
-      img = await toGif(t, spec, frames, fps, dpi, PIXEL_ATOMS)
-      fig = img.fig
-      img.notes.push(...notes)
-      more = { pictures: frames.length, firstFrame: frames[0], lastFrame: frames.at(-1), fps: img.fps }
-    } else {
-      // Pixels do not grow with the number of atoms, so a PNG may show far more of them than an SVG.
-      try { fig = buildFigure(t, spec, type === 'png' ? { atomLimit: PIXEL_ATOMS } : {}) } catch (e) {
-        throw /shows more than/.test((e as Error).message) && type === 'svg' ? new Error(`${(e as Error).message} A .png may show ${PIXEL_ATOMS}.`) : e
+  const inputs = [path, ...(values.top ? [values.top] : []), ...(cmd === 'figure' ? rest : [])]
+  const source = await openTrajectory(path, values.top)
+  try {
+    // Checked before anything is written, because a wrong order of atoms would make every number wrong without an error.
+    const first = await source.read(0), top = bonding(source, first)
+    const names = values.top ? checkNames(source, top) : null
+    if (names?.suspicious) source.warnings.push(NAMES_WARNING)
+    const from = names ? { names: { from: values.top, check: names.result } } : {}
+
+    if (cmd === 'info') {
+      console.log(JSON.stringify({ ...(await describe(source, first, top)), ...from }, null, 2))
+    } else if (cmd === 'atoms') {
+      const { molecule, element, name, resname } = values
+      const rows = atomTable(source, { molecule: molecule === undefined ? undefined : +molecule, element, name, resname }, top)
+      process.stdout.write(['index,element,name,resname,molecule,bonded', ...rows.map(r => [r.index, r.element, csvCell(r.name), csvCell(r.resname), r.molecule, r.bonded.join(' ')].join(','))].join('\n') + '\n')
+      for (const w of source.warnings) console.error(`Warning: ${w}`)
+      if (!rows.length) console.error('Warning: no atom passes all filters together.')
+    } else if (cmd === 'measure') {
+      const lists = rest.map(a => parseAtoms(a, source.n))
+      const { csv, report } = await measureAll(source, lists, values.frames === undefined ? {} : parseRange(values.frames, source.length), top)
+      if (values.output) {
+        await save(values.output, csv, inputs)
+        console.log(JSON.stringify({ output: values.output, ...from, ...report }, null, 2))
+      } else {
+        process.stdout.write(csv)
+        for (const n of report.notes) console.error(`Warning: ${n}`)
+        for (const m of report.measurements) console.error(`${m.column}: mean ${m.mean}, SD ${m.sd}`)
       }
-      if (type === 'png') img = await toPng(fig, dpi)
+    } else if (cmd === 'spec') {
+      const measurements = rest.map(a => ({ label: a.replaceAll(',', '-'), atoms: parseAtoms(a, source.n) }))
+      // The time axis of a figure starts at 0, so the time of the file is used only if it does too.
+      const { time } = await describe(source, first, top)
+      const json = JSON.stringify(normalizeSpec({ measurements, ...(time?.first === 0 && time.perFrame ? { time: { perFrame: time.perFrame, unit: 'ps' } } : {}) }, await sparse(source)), null, 2) + '\n'
+      if (values.output) await save(values.output, json, inputs)
+      else process.stdout.write(json)
+      for (const w of source.warnings) console.error(`Warning: ${w}`)
+    } else {
+      const raw = await readFile(rest[0], 'utf8').then(JSON.parse).catch(e => { throw new Error(`${rest[0]}: ${e.message}`) })
+      const t = await sparse(source), spec = normalizeSpec(raw, t), notes = [...source.warnings]
+      const chosen = type === 'gif' ? parseFrames(values.frames, source.length) : null
+      const pre: Parameters<typeof buildFigure>[2] = { series: await seriesFrom(source, spec.measurements) }
+      const atomLimit = type === 'svg' ? undefined : PIXEL_ATOMS
+      await t.load(spec.frame)
+      // Pixels do not grow with the number of atoms, so a PNG may show far more of them than an SVG.
+      const draw = (s: typeof spec) => {
+        try { return buildFigure(t, s, { ...pre, atomLimit }) } catch (e) {
+          throw /shows more than/.test((e as Error).message) && type === 'svg' ? new Error(`${(e as Error).message} A .png may show ${PIXEL_ATOMS}.`) : e
+        }
+      }
+      if (spec.figure.panels.includes('rdf')) {
+        // g(r) can take minutes, so find out first whether the structure can be drawn at all.
+        if (spec.figure.panels.includes('structure')) draw({ ...spec, figure: { ...spec.figure, panels: ['structure'] } })
+        const r = await rdfOf(source, spec.figure)
+        if (r instanceof Error) { notes.push(`Left out: ${r.message}`); spec.figure.panels = spec.figure.panels.filter(p => p !== 'rdf') } else pre.rdf = r
+      }
+      let fig, img, more: Record<string, unknown> = {}
+      if (chosen) {
+        const { frames } = chosen
+        img = await toGif(t, spec, pre, frames, fps, dpi, PIXEL_ATOMS)
+        fig = img.fig
+        more = { pictures: frames.length, firstFrame: frames[0], lastFrame: frames.at(-1), fps: img.fps }
+      } else {
+        fig = draw(spec)
+        if (type === 'png') img = await toPng(fig, dpi)
+      }
+      notes.push(...fig.notes.map(n => `Left out: ${n}`), ...(img?.notes ?? []), ...(chosen?.notes ?? []))
+      await save(values.output!, img?.data ?? fig.svg, inputs)
+      console.log(JSON.stringify({
+        output: values.output, widthMm: fig.widthMm, heightMm: +fig.heightMm.toFixed(1), ...(img ? { pixels: img.pixels, dpi } : {}), ...more, ...from,
+        caption: fig.caption, notes,
+      }, null, 2))
     }
-    await save(values.output!, img?.data ?? fig.svg, [path, rest[0]])
-    console.log(JSON.stringify({
-      output: values.output, widthMm: fig.widthMm, heightMm: +fig.heightMm.toFixed(1), ...(img ? { pixels: img.pixels, dpi } : {}), ...more,
-      caption: fig.caption, notes: [...t.warnings, ...fig.notes.map(n => `Left out: ${n}`), ...(img?.notes ?? [])],
-    }, null, 2))
-  }
+  } finally { await source.close?.() }
 }
 
 // A reader such as `head` may close the pipe early. That is not a failure.

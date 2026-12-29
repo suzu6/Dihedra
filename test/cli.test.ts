@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } fr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { atomTable, describe, findBonds, measureAll, parseAny, parseAtoms, parseXyz, series } from '../src/index.ts'
+import { atomTable, bonding, describe, findBonds, fromTrajectory, measureAll, parseAny, parseAtoms, parseXyz, series, type Trajectory } from '../src/index.ts'
 import { decode } from './gif.ts'
 import { formula, molecules } from '../src/core/molecules.ts'
 
@@ -13,6 +13,7 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 const run = (...a: string[]) => { const r = spawnSync(process.execPath, ['cli/dihedra.ts', ...a], { cwd: root, encoding: 'utf8' }); return { code: r.status, out: r.stdout, err: r.stderr } }
 const ALA = 'examples/ala2.dtrj', WATER = 'examples/ala2-water.dtrj'
 const load = (f: string) => parseAny(readFileSync(join(root, f)))
+const table = (t: Trajectory, f: Parameters<typeof atomTable>[1]) => atomTable(t, f, bonding(t, { pos: t.frames[0], cell: t.cells[0] }))
 const tmp = mkdtempSync(join(tmpdir(), 'dihedra-'))
 
 test('molecules are numbered by their first atom, whatever the order of the bonds', () => {
@@ -30,23 +31,23 @@ test('info tells apart the solute and the water, and gives the cell', () => {
   assert.deepEqual(d.cell.angles, [90, 90, 90])
 })
 
-test('info reports skewed, changing and partly missing cells', () => {
+test('info reports skewed, changing and partly missing cells', async () => {
   const frame = (l: string) => `1\n${l}\nC 0 0 0\n`
-  const d = describe(parseXyz(frame('Lattice="10 0 0 5 8.660254 0 0 0 12"') + frame('Lattice="11 0 0 5 8.660254 0 0 0 12"')))
+  const d = await describe(fromTrajectory(parseXyz(frame('Lattice="10 0 0 5 8.660254 0 0 0 12"') + frame('Lattice="11 0 0 5 8.660254 0 0 0 12"'))))
   assert.deepEqual([d.cell!.lengths, d.cell!.angles, d.cell!.constant], [[10, 10, 12], [90, 90, 60], false])
-  const partly = describe(parseXyz(frame('Lattice="10 0 0 0 10 0 0 0 10"') + frame('')))
+  const partly = await describe(fromTrajectory(parseXyz(frame('Lattice="10 0 0 0 10 0 0 0 10"') + frame(''))))
   assert.equal(partly.periodic, 'some frames')
   assert.equal(partly.notes.length, 1)
 })
 
 test('atoms lists names and bonded neighbours, and filters combine', () => {
   const t = load(ALA)
-  assert.deepEqual(atomTable(t, { name: 'CA' }), [{ index: 8, element: 'C', name: 'CA', resname: 'ALA', molecule: 0, bonded: [6, 9, 10, 14] }])
+  assert.deepEqual(table(t, { name: 'CA' }), [{ index: 8, element: 'C', name: 'CA', resname: 'ALA', molecule: 0, bonded: [6, 9, 10, 14] }])
   const rows = run('atoms', WATER, '--molecule', '1', '--element', 'O').out.trim().split('\n')
   assert.deepEqual(rows, ['index,element,name,resname,molecule,bonded', '22,O,O,HOH,1,23 24'])
-  assert.throws(() => atomTable(t, { molecule: 1 }), /numbered 0 to 0/)
-  assert.throws(() => atomTable(t, { element: 'Zn' }), /This file has H, C, O, N/)
-  assert.throws(() => atomTable(parseXyz('1\n\nC 0 0 0\n'), { name: 'CA' }), /no atom names/)
+  assert.throws(() => table(t, { molecule: 1 }), /numbered 0 to 0/)
+  assert.throws(() => table(t, { element: 'Zn' }), /This file has H, C, O, N/)
+  assert.throws(() => table(parseXyz('1\n\nC 0 0 0\n'), { name: 'CA' }), /no atom names/)
 })
 
 test('measure writes the values of the app, with units in the header', () => {
@@ -67,12 +68,12 @@ test('measure -o writes the same CSV and prints a report that names the atoms', 
   assert.deepEqual(report.notes, [])
 })
 
-test('the report points at chains that are not bonded, and at undefined values', () => {
+test('the report points at chains that are not bonded, and at undefined values', async () => {
   const t = load(ALA)
-  assert.match(measureAll(t, [[4, 6, 8, 15]]).report.notes[0], /8-15 not bonded/)
+  assert.match((await measureAll(fromTrajectory(t), [[4, 6, 8, 15]])).report.notes[0], /8-15 not bonded/)
   assert.ok(findBonds(t.frames[0], t.symbols, null).length)
   const line = parseXyz('4\n\nC 0 0 0\nC 0 0 1.4\nC 0 0 2.8\nC 1 0 3.5\n')
-  const { csv, report } = measureAll(line, [[0, 1, 2, 3]])
+  const { csv, report } = await measureAll(fromTrajectory(line), [[0, 1, 2, 3]])
   assert.match(csv, /\n0,NaN\n/)
   assert.equal(report.measurements[0].mean, null)
   assert.match(report.notes[0], /undefined in 1 of 1/)
@@ -89,7 +90,7 @@ test('lists that could silently measure another atom are refused, with what to w
 test('exit codes: 1 for wrong input, 2 for a wrong command, and nothing on stdout', () => {
   const cases: [number, RegExp, string[]][] = [
     [1, /from 0 to 21/, ['measure', ALA, '4,30']],
-    [1, /cannot be read yet/, ['info', 'run.xtc']],
+    [1, /holds only coordinates. Add --top/, ['info', 'test/data/water.xtc']],
     [2, /at least one list/, ['measure', ALA]],
     [2, /Unknown command "inspect"/, ['inspect', ALA]],
     [2, /no option --name/, ['info', ALA, '--name', 'CA']],
