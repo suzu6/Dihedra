@@ -8,8 +8,11 @@ import { Scene } from './scene.ts'
 import { snapshot } from './snapshot.ts'
 
 const MM = 72 / 25.4
-/** atomLimit: atoms the structure panel may draw. The default keeps an SVG small enough to open and edit. */
-export type Precomputed = { scene?: Scene; series?: Float64Array[]; rdf?: Rdf; atomLimit?: number }
+/**
+ * atomLimit: atoms the structure panel may draw. The default keeps an SVG small enough to open and edit.
+ * cursor: mark the frame of the structure in the time series, for animations.
+ */
+export type Precomputed = { scene?: Scene; series?: Float64Array[]; rdf?: Rdf; atomLimit?: number; cursor?: boolean }
 export type Figure = { svg: string; widthMm: number; heightMm: number; caption: string; notes: string[] }
 
 export const DIHEDRAL_BINS = 72
@@ -99,7 +102,8 @@ export function buildFigure(t: Trajectory, s: Spec, pre: Precomputed = {}, th: T
   // Margins inside a panel slot: room for axis labels at the left and bottom, the letter at the top.
   const inner = (b: Box): Box => ({ x: b.x + fs * 5, y: b.y + fs * 1.6, w: b.w - fs * 6.2, h: b.h - fs * 4.6 })
   if (has('structure')) small.push({ h: 1, draw: b => snapshot(pre.scene ?? new Scene(t), s.frame, s.view, ms, { ...b, x: b.x + fs, w: b.w - fs, y: b.y + fs * 0.4, h: b.h - fs * 0.8 }, fs, th, pre.atomLimit) })
-  if (has('structure')) caption.push(`Structure: frame ${s.frame}${s.time ? ` at ${+(s.frame * s.time.perFrame).toPrecision(8)} ${s.time.unit}` : ''}, counting from 0${ms.length && s.view.values ? '; the values next to it are of this frame' : ''}.`)
+  if (pre.cursor) caption.push('Animation: the structure and the line in the time series show the same frame.')
+  else if (has('structure')) caption.push(`Structure: frame ${s.frame}${s.time ? ` at ${+(s.frame * s.time.perFrame).toPrecision(8)} ${s.time.unit}` : ''}, counting from 0${ms.length && s.view.values ? '; the values next to it are of this frame' : ''}.`)
   if (has('fes')) {
     if (ms.length < 2) notes.push('The free-energy map needs two measurements.')
     else {
@@ -137,7 +141,10 @@ export function buildFigure(t: Trajectory, s: Spec, pre: Precomputed = {}, th: T
     else {
       const one = fs * (ms.length > 2 ? 6.5 : 8), g = fs * 1.7, h = ms.length * one + (ms.length - 1) * g + fs * 4.4
       let g2 = ''
-      ms.forEach((_, i) => { g2 += strip({ x: fs * 4.4, y: y + fs * 1.4 + i * (one + g), w: W - fs * 6, h: one }, s, i, vs[i], fs, th, i < ms.length - 1).svg })
+      ms.forEach((_, i) => {
+        const p = strip({ x: fs * 4.4, y: y + fs * 1.4 + i * (one + g), w: W - fs * 6, h: one }, s, i, vs[i], fs, th, i < ms.length - 1)
+        g2 += p.svg + (pre.cursor ? `<path d="M${n2(p.x(s.frame * (s.time?.perFrame ?? 1)))} ${n2(p.box.y)}v${n2(one)}" stroke="${th.ink}" stroke-width="${n2(fs * 0.15)}"/>` : '')
+      })
       slots.push({ b: { x: 0, y, w: W, h }, svg: g2 })
       y += h + gap * 0.7
     }

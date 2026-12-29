@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { atomTable, describe, findBonds, measureAll, parseAny, parseAtoms, parseXyz, series } from '../src/index.ts'
+import { decode } from './gif.ts'
 import { formula, molecules } from '../src/core/molecules.ts'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -92,9 +93,12 @@ test('exit codes: 1 for wrong input, 2 for a wrong command, and nothing on stdou
     [2, /at least one list/, ['measure', ALA]],
     [2, /Unknown command "inspect"/, ['inspect', ALA]],
     [2, /no option --name/, ['info', ALA, '--name', 'CA']],
-    [2, /writes .svg or .png/, ['figure', ALA, 'examples/ramachandran.json', '-o', 'a.jpg']],
-    [2, /only for .png/, ['figure', ALA, 'examples/ramachandran.json', '-o', 'a.svg', '--dpi', '150']],
+    [2, /writes .svg, .png or .gif/, ['figure', ALA, 'examples/ramachandran.json', '-o', 'a.jpg']],
+    [2, /only for .png and .gif/, ['figure', ALA, 'examples/ramachandran.json', '-o', 'a.svg', '--dpi', '150']],
     [2, /from 30 to 2400/, ['figure', ALA, 'examples/ramachandran.json', '-o', 'a.png', '--dpi', '9999']],
+    [2, /--frames is only for .gif/, ['figure', ALA, 'examples/ramachandran.json', '-o', 'a.png', '--frames', '0:2']],
+    [2, /from 1 to 50/, ['figure', ALA, 'examples/ramachandran.json', '-o', 'a.gif', '--fps', '0']],
+    [1, /frames 0 to 1700/, ['figure', ALA, 'examples/ramachandran.json', '-o', 'a.gif', '--frames', '0:1702']],
     [2, /after -o/, ['figure', ALA, 'examples/ramachandran.json']],
   ]
   for (const [code, why, a] of cases) { const r = run(...a); assert.equal(r.code, code, a.join(' ')); assert.match(r.err, why); assert.equal(r.out, '') }
@@ -121,6 +125,18 @@ test('figure writes a PNG in printed size, the same every time, with only the bu
   assert.deepEqual([b.toString('latin1', 37, 41), b.readUInt32BE(41)], ['pHYs', Math.round(150 / 0.0254)])
   run('figure', WATER, spec, '-o', out, '--dpi', '150')
   assert.ok(b.equals(readFileSync(out)))
+})
+
+test('figure writes a GIF that runs through the chosen frames', () => {
+  const spec = join(tmp, 'gif.json'), out = join(tmp, 'a.gif')
+  writeFileSync(spec, JSON.stringify({ measurements: [{ label: 'φ', atoms: [4, 6, 8, 14] }], figure: { width: 85, panels: ['structure', 'timeseries'] } }))
+  const r = JSON.parse(run('figure', ALA, spec, '-o', out, '--frames', '10:40:10', '--fps', '5', '--dpi', '72').out)
+  assert.deepEqual([r.pictures, r.firstFrame, r.lastFrame, r.fps, r.notes], [3, 10, 30, 5, []])
+  const g = decode(readFileSync(out))
+  assert.deepEqual([g.w, g.h, g.delays], [...r.pixels, [20, 20, 20]])
+  assert.ok(!Buffer.from(g.pictures[0]).equals(g.pictures[1]) && !Buffer.from(g.pictures[1]).equals(g.pictures[2]))
+  writeFileSync(spec, '{"figure":{"panels":["rdf"]}}')
+  assert.match(run('figure', WATER, spec, '-o', out).err, /Nothing in this figure moves/)
 })
 
 test('characters outside the bundled font are reported', () => {
