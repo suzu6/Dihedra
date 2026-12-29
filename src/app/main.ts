@@ -11,13 +11,14 @@ import { esc, n2, PAPER, type Plot, type Theme } from '../figure/svg.ts'
 import { Renderer } from './renderer.ts'
 import { Movie } from './movie.ts'
 import { Remote, type Job } from './remote.ts'
+import { AdsorptionView, adsorptionMessage } from './adsorption.ts'
 import { waterBox } from './bench.ts'
 import { prepareSave, save, toPng } from './export.ts'
 
 const $ = <T extends Element = HTMLElement>(id: string): T => document.getElementById(id) as unknown as T
 const input = (id: string) => $<HTMLInputElement & HTMLSelectElement>(id)
 const SCREEN: Theme = { ink: 'var(--ink)', muted: 'var(--mute)', axis: 'var(--mute)', grid: 'var(--rule)', surface: 'var(--bg)', series: ['var(--s0)', 'var(--s1)', 'var(--s2)', 'var(--s3)'] }
-const PANEL_NAMES: Record<PanelKind, string> = { structure: '構造', timeseries: '時系列', distribution: '分布', fes: '自由エネルギー図', rdf: '動径分布関数 g(r)' }
+const PANEL_NAMES: Record<PanelKind, string> = { structure: '構造', timeseries: '時系列', distribution: '分布', fes: '自由エネルギー図', rdf: '動径分布関数 g(r)', heights: '吸着: 高さの時間変化', coverage: '吸着: 吸着数', profile: '吸着: 高さごとの密度', tilt: '吸着: 傾き' }
 const KIND = { distance: '距離', angle: '角度', dihedral: '二面角' }
 
 const SAMPLES: { id: string; name: string; file: string; spec: object }[] = [
@@ -32,6 +33,7 @@ let playing = false
 let shownAt = 0
 let sampleId = ''
 let renderer: Renderer
+let ads: AdsorptionView
 let figure: Figure | null = null
 let plots: Plot[] = []
 let map: ReturnType<typeof energyMap> | null = null
@@ -106,6 +108,7 @@ function overlay(): void {
   const halo = dark ? '#12161c' : '#ffffff', ink = dark ? '#ffffff' : '#101418'
   const text = (x: number, y: number, s: string, size = 15) => `<text x="${n2(x)}" y="${n2(y)}" text-anchor="middle" font-size="${n2(size)}" font-weight="700" fill="${ink}" stroke="${halo}" stroke-width="5" stroke-linejoin="round" paint-order="stroke">${esc(s)}</text>`
   let s = ''
+  for (const m of ads.marks()) for (const i of Array.from(m.atoms)) { const q = project([p[3 * i], p[3 * i + 1], p[3 * i + 2]]); s += `<circle cx="${n2(q[0])}" cy="${n2(q[1])}" r="${n2(scene.radius(i, spec.view) * k + 4)}" fill="none" stroke="${m.color}" stroke-width="3"/>` }
   const labels: { at: [number, number]; text: string }[] = []
   const one = (atoms: number[], color: string, label: string, off: number) => {
     const q = chain(p, atoms, mi).map(project)
@@ -142,6 +145,9 @@ function showPick(): void {
   const full = spec.measurements.length >= MAX_MEASUREMENTS
   input('track').disabled = !ok || full
   $('track').textContent = full ? `最大${MAX_MEASUREMENTS}件` : '追跡する'
+  const last = picked[picked.length - 1]
+  $('trackheight').hidden = ads.moleculeOf(last) < 0
+  $('trackheight').textContent = ads.isTracked(last) ? '高さの追跡をやめる' : 'この分子の高さを追う'
 }
 function setupView(): void {
   const c = renderer.canvas, ptr = new Map<number, [number, number]>()
@@ -241,6 +247,7 @@ function cursor(): void {
     if (Number.isFinite(x + y)) { d.setAttribute('cx', n2(map.x(x))); d.setAttribute('cy', n2(map.y(y))) }
   }
   if (picked.length > 1) showPick()
+  ads.cursor()
 }
 let wanted = 0, seeking = false
 /** Goes to a frame as soon as it is loaded. While one is on its way only the latest wish is kept, so dragging the slider does not pile up work. */
@@ -323,12 +330,13 @@ async function drawFigure(): Promise<void> {
     const r = rdfCache.get(k)!
     if (!(r instanceof Error)) pre = r
   }
+  if (spec.adsorption) { await ads.refresh(); if (mine !== job) return }
   try {
-    figure = buildFigure(t, spec, { scene, series: spec.measurements.map(m => ser(m.atoms)), rdf: pre })
+    figure = buildFigure(t, spec, { scene, series: spec.measurements.map(m => ser(m.atoms)), rdf: pre, adsorption: ads.result })
     $('fig').innerHTML = figure.svg
     $('fig').className = spec.figure.width < 120 ? 'narrow' : ''
     $('caption').textContent = figure.caption
-    $('notes').replaceChildren(...figure.notes.map(n => { const li = document.createElement('li'); li.textContent = JA[n] ?? n; return li }))
+    $('notes').replaceChildren(...figure.notes.map(n => { const li = document.createElement('li'); li.textContent = JA[n] ?? adsorptionMessage(n); return li }))
   } catch (e) {
     figure = null
     $('fig').replaceChildren(); $('caption').textContent = ''
@@ -339,12 +347,13 @@ async function drawFigure(): Promise<void> {
 }
 const JA: Record<string, string> = {
   'The free-energy map needs two measurements.': '自由エネルギー図には測定が2つ必要です。', 'The distribution needs a measurement.': '分布には測定が必要です。', 'The time series needs a measurement.': '時系列には測定が必要です。',
+  'The adsorption panels need an "adsorption" entry in the settings.': '吸着の図には表面が必要です。測定の欄で表面の元素を選んでください。', 'No molecule is adsorbed, so there is no tilt to show.': '吸着した分子がないため、傾きの図は出せません。',
   'g(r) needs a cell that is periodic in three directions.': 'g(r)には3方向に周期的なセルが必要です。この軌跡にはありません。',
 }
 
 // ---- Controls
 
-function measurementsChanged(): void { drawList(); drawPlots(); showPick(); redraw(); changed() }
+function measurementsChanged(): void { drawList(); drawPlots(); ads.sync(); void ads.refresh(); showPick(); redraw(); changed() }
 function syncControls(): void {
   const { view: v, figure: f } = spec
   for (const k of ['style', 'background', 'solvent', 'atomScale'] as const) input(k).value = String(v[k])
@@ -373,7 +382,7 @@ function setupControls(): void {
     ;(spec.figure as any)[k] = v; drawPlots(); after()
   })
   input('values').addEventListener('change', () => { spec.view.values = input('values').checked; after() })
-  input('perFrame').addEventListener('change', () => { const v = +input('perFrame').value; if (v > 0) spec.time = { perFrame: v, unit: spec.time?.unit ?? 'ps' }; else delete spec.time; drawPlots(); after() })
+  input('perFrame').addEventListener('change', () => { const v = +input('perFrame').value; if (v > 0) spec.time = { perFrame: v, unit: spec.time?.unit ?? 'ps' }; else delete spec.time; drawPlots(); ads.sync(); ads.draw(); after() })
   $('panels').addEventListener('change', () => { spec.figure.panels = [...document.querySelectorAll<HTMLInputElement>('#panels input:checked')].map(c => c.value as PanelKind); after() })
   for (const id of ['rdfA', 'rdfB']) input(id).addEventListener('change', () => { spec.figure.rdf.pair = [input('rdfA').value, input('rdfB').value]; after() })
   $('run').onclick = () => setPlaying(!playing)
@@ -385,6 +394,7 @@ function setupControls(): void {
     for (let i = 2; used.has(label); i++) label = stem + i
     spec.measurements.push({ label, atoms: picked }); picked = []; measurementsChanged()
   }
+  $('trackheight').onclick = () => { const a = picked[picked.length - 1]; picked = []; ads.toggle(a); showPick(); redraw(); changed() }
   $('clear').onclick = () => { picked = []; showPick(); redraw() }
   $('fit').onclick = () => { Object.assign(spec.view, fit(t, i => scene.visible(i, spec.view) && !(scene.water[i] && spec.view.solvent === 'thin'), spec.frame)); redraw(); changed() }
   addEventListener('keydown', e => {
@@ -410,7 +420,7 @@ function setupControls(): void {
 
 // ---- Loading
 
-let opening = 0
+let opening = 0, firstRotation: number[] = []
 /** Opens files in the workers, and shows them once the first picture is ready. False when another file was opened meanwhile. */
 async function open(files: { name: string; blob: Blob }[], specs: object[], label: string): Promise<boolean | { needsTopology: string }> {
   const mine = ++opening
@@ -432,9 +442,11 @@ async function open(files: { name: string; blob: Blob }[], specs: object[], labe
   // A surface is seen from the side, with the normal upwards, as in most papers.
   if (slab && !raw.view?.rotation) spec.view.rotation = rot(0.35, 0.12, [1, 0, 0, 0, 0, 1, 0, -1, 0])
   if (!raw.view?.extent) Object.assign(spec.view, fit(t, !slab && scene.water.includes(1) && scene.water.includes(0) ? i => !scene.water[i] : undefined))
+  firstRotation = spec.view.rotation
   renderer.setScene(scene)
   renderer.depth = fit(t).extent * 2 + 20
   $('info').textContent = `${label ? label + '、' : ''}${t.n.toLocaleString()} 原子、${movie.length.toLocaleString()} コマ` + (t.warnings.length ? `。注意: ${t.warnings.map(w => (WARN[w] ?? w).replace(/[。.]$/, '')).join('。')}` : '')
+  ads.open(raw)
   syncControls(); measurementsChanged()
   void drawFigure()
   return true
@@ -457,8 +469,8 @@ async function openSample(id: string, restore?: object): Promise<void> {
     if (!r.ok) throw new Error(`${s.file}: ${r.status}`)
     if ((await open([{ name: s.file, blob: await r.blob() }], restore ? [restore, s.spec] : [s.spec], '')) !== true) return
     sampleId = s.id; input('sample').value = s.id; lone = null
-    $('about').textContent = s.id === 'ala2'
-      ? '例の軌跡は、この試作のためにOpenMMで計算した本物のMDです (Amber14、OBC2陰溶媒、300 K、1 ps間隔)。長さが足りないので、自由エネルギーの値は収束していません。'
+    $('about').textContent = s.id === 'co2-graphene' ? '例の軌跡は、この試作のためにOpenMMで計算した本物のMDです (二層グラフェンの両面にCO2 120分子、300 K NVT、5 ps間隔)。力場は CO2 が TraPPE、炭素が Steele のLennard-JonesとOPLS-AAです。すべての分子を気相に置いて始めたので、はじめの部分は平衡ではなく吸着の途中です。温度と量は図の作りやすさで選んだもので、実験との比較はしていません。'
+      : s.id === 'ala2' ? '例の軌跡は、この試作のためにOpenMMで計算した本物のMDです (Amber14、OBC2陰溶媒、300 K、1 ps間隔)。長さが足りないので、自由エネルギーの値は収束していません。'
       : '例の軌跡は、この試作のためにOpenMMで計算した本物のMDです (Amber14、TIP3P-FB水、PME、300 K NVT、1 ps間隔)。長さが足りないので、二面角の分布は収束していません。'
   } catch (e) { $('info').textContent = `例を読み込めませんでした: ${(e as Error).message}` }
 }
@@ -526,9 +538,18 @@ function loop(): void {
 
 try {
   renderer = new Renderer($<HTMLCanvasElement>('gl'))
+  ads = new AdsorptionView({
+    spec: () => spec, t: () => t, ask: scanner, go, stop: () => setPlaying(false), changed, redraw,
+    found(side, raw) {
+      if (!raw.figure?.panels) spec.figure.panels = normalizeSpec({ ...spec, figure: { ...spec.figure, panels: undefined } }, t).figure.panels
+      // The normal may point along any cell direction, so this corrects the first guess, unless the view was turned already.
+      if (!raw.view?.rotation && spec.view.rotation === firstRotation) spec.view.rotation = rot(0.35, 0.12, side)
+      syncControls(); redraw(); changed()
+    },
+  })
   setupView(); setupPlots(); setupControls(); prepareSave(); loop()
   let width = 0
-  new ResizeObserver(() => { redraw(); const w = $('strips').clientWidth; if (t && w !== width) { width = w; drawPlots() } }).observe($('view'))
+  new ResizeObserver(() => { redraw(); const w = $('side').clientWidth; if (t && w !== width) { width = w; drawPlots(); ads.draw() } }).observe($('view'))
   const start = (d?: { sampleId?: string; spec?: object }) => void openSample(d?.sampleId || 'ala2', d?.spec)
   const hot = window.claude?.hot
   hot?.snapshot(() => (sampleId ? { sampleId, spec } : {}))
