@@ -1,6 +1,9 @@
 import type { Scene } from '../figure/scene.ts'
 import type { View } from '../spec.ts'
 import { fogPerAngstrom } from '../figure/scene.ts'
+import { invert } from '../core/cell.ts'
+
+const IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1]
 
 /*
  * Orthographic WebGL2 renderer. A ball is a camera-facing square whose pixels compute the exact sphere, and a stick
@@ -40,15 +43,24 @@ void main(){
   gl_FragDepth = depth(z);
   o = vec4(shade(vCol, vec3(vUv, h), z, smoothstep(1. - 3.2 * w, 1. - 1.6 * w, r) * smoothstep(.22, .08, w)), a);
 }`
+// Atom data lives in textures, so a bond is only a pair of atom numbers. Each bond is drawn as two halves, one from each atom.
+const ROW = 2048
 const STICK_V = COMMON + `
-layout(location=0) in vec3 aA; layout(location=1) in vec3 aB; layout(location=2) in vec4 aCol;
+layout(location=0) in uvec2 aBond;
+uniform highp sampler2D uPos; uniform sampler2D uCol; uniform int uEnd; uniform mat3 uH, uInv; uniform vec3 uPbc;
 flat out vec3 vA, vD, vCol; flat out float vR, vL; out vec2 vP;
+ivec2 at(uint i){ return ivec2(int(i) % ${ROW}, int(i) / ${ROW}); }
 void main(){
   vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1);
-  vec3 a = uR * (aA - uC), b = uR * (aB - uC), d = b - a;
-  float R = aCol.a * .5; // radius is stored as a byte, 0 to 0.5 Å
+  uint i = uEnd == 0 ? aBond.x : aBond.y, j = uEnd == 0 ? aBond.y : aBond.x;
+  vec4 c = texelFetch(uCol, at(i), 0);
+  float R = c.a * .5; // radius is stored as a byte, 0 to 0.5 Å
+  if (R <= 0.) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  vec3 p = texelFetch(uPos, at(i), 0).xyz, e = texelFetch(uPos, at(j), 0).xyz - p;
+  e -= uH * (round(uInv * e) * uPbc); // the nearest image, so a bond across the boundary shows on both sides
+  vec3 a = uR * (p - uC), d = uR * e * .5, b = a + d;
   vec2 t = length(d.xy) > 1e-4 ? normalize(d.xy) : vec2(1., 0.), n = vec2(-t.y, t.x);
-  vL = length(d); vD = d / max(vL, 1e-6); vA = a; vR = R; vCol = aCol.rgb;
+  vL = length(d); vD = d / max(vL, 1e-6); vA = a; vR = R; vCol = c.rgb;
   vP = a.xy + t * mix(-R, length(d.xy) + R, q.x) + n * mix(-R, R, q.y) * 1.1;
   gl_Position = vec4(vP * uS, 0., 1.);
 }`
@@ -76,7 +88,8 @@ export class Renderer {
   readonly gl: WebGL2RenderingContext
   private ball: Prog; private stick: Prog
   private ballVao: WebGLVertexArrayObject; private stickVao: WebGLVertexArrayObject
-  private pos: WebGLBuffer; private rad: WebGLBuffer; private col: WebGLBuffer; private bond: WebGLBuffer; private bondCol: WebGLBuffer
+  private pos: WebGLBuffer; private rad: WebGLBuffer; private col: WebGLBuffer; private bond: WebGLBuffer
+  private posTex: WebGLTexture; private colTex: WebGLTexture; private maxAtoms: number
   private scene: Scene | null = null
   private styleKey = ''
   private frameKey = ''
@@ -90,14 +103,22 @@ export class Renderer {
     this.gl = gl
     this.ball = program(gl, BALL_V, BALL_F); this.stick = program(gl, STICK_V, STICK_F)
     const buf = () => gl.createBuffer()!
-    ;[this.pos, this.rad, this.col, this.bond, this.bondCol] = [buf(), buf(), buf(), buf(), buf()]
+    ;[this.pos, this.rad, this.col, this.bond] = [buf(), buf(), buf(), buf()]
+    const tex = () => {
+      const t = gl.createTexture()!
+      gl.bindTexture(gl.TEXTURE_2D, t)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+      return t
+    }
+    this.posTex = tex(); this.colTex = tex()
+    this.maxAtoms = ROW * gl.getParameter(gl.MAX_TEXTURE_SIZE)
     const attr = (b: WebGLBuffer, i: number, n: number, type: number = gl.FLOAT, norm = false, stride = 0, off = 0) => {
       gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, type, norm, stride, off); gl.vertexAttribDivisor(i, 1)
     }
     this.ballVao = gl.createVertexArray()!; gl.bindVertexArray(this.ballVao)
     attr(this.pos, 0, 3); attr(this.rad, 1, 1); attr(this.col, 2, 3, gl.UNSIGNED_BYTE, true)
     this.stickVao = gl.createVertexArray()!; gl.bindVertexArray(this.stickVao)
-    attr(this.bond, 0, 3, gl.FLOAT, false, 24, 0); attr(this.bond, 1, 3, gl.FLOAT, false, 24, 12); attr(this.bondCol, 2, 4, gl.UNSIGNED_BYTE, true)
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bond); gl.enableVertexAttribArray(0); gl.vertexAttribIPointer(0, 2, gl.UNSIGNED_INT, 0, 0); gl.vertexAttribDivisor(0, 1)
     gl.bindVertexArray(null)
   }
 
@@ -108,6 +129,16 @@ export class Renderer {
     s.colors.forEach((c, i) => { const v = parseInt(c.slice(1), 16); this.rgb.set([v >> 16, (v >> 8) & 255, v & 255], 3 * i) })
     gl.bindBuffer(gl.ARRAY_BUFFER, this.col); gl.bufferData(gl.ARRAY_BUFFER, this.rgb, gl.STATIC_DRAW)
     gl.bindBuffer(gl.ARRAY_BUFFER, this.pos); gl.bufferData(gl.ARRAY_BUFFER, s.t.n * 12, gl.DYNAMIC_DRAW)
+    const rows = Math.min(Math.ceil(s.t.n / ROW), this.maxAtoms / ROW)
+    gl.bindTexture(gl.TEXTURE_2D, this.posTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB32F, ROW, rows, 0, gl.RGB, gl.FLOAT, null)
+    gl.bindTexture(gl.TEXTURE_2D, this.colTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, ROW, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+  }
+  /** Fills a texture with one texel per atom: the full rows, then the rest of the last one. */
+  private fill(t: WebGLTexture, a: Float32Array | Uint8Array, per: number, format: number, type: number): void {
+    const { gl } = this, n = a.length / per, full = Math.floor(n / ROW)
+    gl.bindTexture(gl.TEXTURE_2D, t)
+    if (full) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, ROW, full, format, type, a, 0)
+    if (n % ROW) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, full, n % ROW, 1, format, type, a, full * ROW * per)
   }
 
   resize(): void {
@@ -125,20 +156,24 @@ export class Renderer {
       const r = new Float32Array(s.t.n)
       for (let i = 0; i < r.length; i++) r[i] = s.visible(i, v) ? s.radius(i, v) : 0
       gl.bindBuffer(gl.ARRAY_BUFFER, this.rad); gl.bufferData(gl.ARRAY_BUFFER, r, gl.STATIC_DRAW)
+      if (r.length <= this.maxAtoms) {
+        const c = new Uint8Array(4 * r.length)
+        for (let i = 0; i < r.length; i++) {
+          for (let k = 0; k < 3; k++) c[4 * i + k] = this.rgb[3 * i + k]
+          c[4 * i + 3] = s.visible(i, v) ? Math.min(255, s.bondRadius(i, v) * 510) : 0
+        }
+        this.fill(this.colTex, c, 4, gl.RGBA, gl.UNSIGNED_BYTE)
+      }
     }
     if (this.frameKey !== String(frame)) {
       this.frameKey = String(frame)
       gl.bindBuffer(gl.ARRAY_BUFFER, this.pos); gl.bufferData(gl.ARRAY_BUFFER, s.t.frames[frame], gl.DYNAMIC_DRAW)
-      const h = s.halfBonds(frame, v), n = (this.sticks = h.length / 7)
-      const g = new Float32Array(n * 6), c = new Uint8Array(n * 4)
-      for (let k = 0; k < n; k++) {
-        const i = h[7 * k]
-        g.set(h.subarray(7 * k + 1, 7 * k + 7), 6 * k)
-        c[4 * k] = this.rgb[3 * i]; c[4 * k + 1] = this.rgb[3 * i + 1]; c[4 * k + 2] = this.rgb[3 * i + 2]
-        c[4 * k + 3] = Math.min(255, s.bondRadius(i, v) * 510)
+      const b = s.t.n <= this.maxAtoms ? s.bonds(frame) : new Uint32Array()
+      this.sticks = b.length / 2
+      if (this.sticks) {
+        this.fill(this.posTex, s.t.frames[frame], 3, gl.RGB, gl.FLOAT)
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.bond); gl.bufferData(gl.ARRAY_BUFFER, b, gl.DYNAMIC_DRAW)
       }
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.bond); gl.bufferData(gl.ARRAY_BUFFER, g, gl.DYNAMIC_DRAW)
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.bondCol); gl.bufferData(gl.ARRAY_BUFFER, c, gl.DYNAMIC_DRAW)
     }
     this.resize()
     const { width: W, height: H } = this.canvas
@@ -146,7 +181,7 @@ export class Renderer {
     gl.viewport(0, 0, W, H); gl.clearColor(bg[0], bg[1], bg[2], 1); gl.enable(gl.DEPTH_TEST); gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE)
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
     const k = 1 / v.extent, m = Math.min(W, H)
-    const run = (p: Prog, vao: WebGLVertexArrayObject, n: number) => {
+    const run = (p: Prog, vao: WebGLVertexArrayObject, n: number, more?: () => void) => {
       if (!n) return
       gl.useProgram(p.id)
       gl.uniformMatrix3fv(p.u('uR'), true, v.rotation)
@@ -154,9 +189,18 @@ export class Renderer {
       gl.uniform1f(p.u('uDepth'), this.depth); gl.uniform1f(p.u('uFlat'), v.style === 'flat' ? 1 : 0)
       gl.uniform3f(p.u('uBg'), bg[0], bg[1], bg[2]); gl.uniform1f(p.u('uFog'), fogPerAngstrom(s.t.n, v))
       if (dark) gl.uniform3f(p.u('uEdge'), 0.02, 0.03, 0.04); else gl.uniform3f(p.u('uEdge'), 0.12, 0.14, 0.16)
-      gl.bindVertexArray(vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n)
+      gl.bindVertexArray(vao)
+      if (more) more(); else gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n)
     }
-    run(this.ball, this.ballVao, s.t.n); run(this.stick, this.stickVao, this.sticks)
+    run(this.ball, this.ballVao, s.t.n); run(this.stick, this.stickVao, this.sticks, () => {
+      const p = this.stick, cell = s.t.cells[frame]
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.colTex); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.posTex)
+      gl.uniform1i(p.u('uPos'), 0); gl.uniform1i(p.u('uCol'), 1)
+      // Row vectors in memory are the columns that GLSL expects, so H turns fractions into Å, and the inverse turns Å into fractions.
+      gl.uniformMatrix3fv(p.u('uH'), false, cell ? cell.m : IDENTITY); gl.uniformMatrix3fv(p.u('uInv'), false, cell ? invert(cell.m) : IDENTITY)
+      gl.uniform3fv(p.u('uPbc'), cell ? cell.pbc.map(Number) : [0, 0, 0])
+      for (const end of [0, 1]) { gl.uniform1i(p.u('uEnd'), end); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.sticks) }
+    })
     gl.bindVertexArray(null)
   }
   /** Half the depth range in Å. Set it to the size of the system. */

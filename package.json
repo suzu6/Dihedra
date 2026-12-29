@@ -7,7 +7,7 @@
   "private": true,
   "engines": { "node": ">=22.18" },
   "bin": { "dihedra": "cli/dihedra.ts" },
-  "exports": { ".": "./src/index.ts" },
+  "exports": { ".": "./src/index.ts", "./node": "./src/node.ts" },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --test 'test/*.test.ts'",

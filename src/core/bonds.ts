@@ -1,8 +1,9 @@
 import type { Cell } from './types.ts'
 import { neighbours } from './neighbours.ts'
 import { cellWidths, invert } from './cell.ts'
-import { covalentRadius } from './elements.ts'
+import { covalentRadius, isMetal } from './elements.ts'
 import { Arena, kernels } from './kernels.ts'
+import { molecules } from './molecules.ts'
 
 /** Pairs i<j closer than the sum of covalent radii + tolerance, across periodic boundaries. In no particular order. */
 export function findBonds(pos: ArrayLike<number>, symbols: string[], cell: Cell | null, tol = 0.4): Uint32Array {
@@ -108,11 +109,35 @@ const NEAR = Math.fround(0.16)
 
 /** Marks the atoms of water molecules: an O bonded to exactly two H, and nothing else bonded to them. */
 export function waterMask(bonds: Uint32Array, symbols: string[]): Uint8Array {
-  const nb: number[][] = symbols.map(() => [])
-  for (let k = 0; k < bonds.length; k += 2) { nb[bonds[k]].push(bonds[k + 1]); nb[bonds[k + 1]].push(bonds[k]) }
-  const mask = new Uint8Array(symbols.length)
-  symbols.forEach((s, i) => {
-    if (s === 'O' && nb[i].length === 2 && nb[i].every(h => symbols[h] === 'H' && nb[h].length === 1)) for (const a of [i, ...nb[i]]) mask[a] = 1
-  })
+  const n = symbols.length, count = new Uint8Array(n), hydrogens = new Uint8Array(n), mask = new Uint8Array(n)
+  const add = (i: number, j: number) => { if (count[i] < 255) count[i]++; if (symbols[j] === 'H' && hydrogens[i] < 255) hydrogens[i]++ }
+  for (let k = 0; k < bonds.length; k += 2) { add(bonds[k], bonds[k + 1]); add(bonds[k + 1], bonds[k]) }
+  const oxygen = (i: number) => symbols[i] === 'O' && count[i] === 2 && hydrogens[i] === 2
+  // An oxygen counts only if both of its hydrogens have no other partner.
+  const good = new Uint8Array(n)
+  const pairs = (f: (o: number, h: number) => void) => {
+    for (let k = 0; k < bonds.length; k += 2) for (const [o, h] of [[bonds[k], bonds[k + 1]], [bonds[k + 1], bonds[k]]]) if (oxygen(o)) f(o, h)
+  }
+  pairs((o, h) => { if (count[h] === 1) good[o]++ })
+  pairs((o, h) => { if (good[o] === 2) mask[o] = mask[h] = 1 })
   return mask
+}
+
+/** Marks the atoms of metal pieces: metal atoms joined through bonds between metals, 13 or more together. A single metal centre is not one. */
+export function metalMask(bonds: Uint32Array, symbols: string[]): Uint8Array {
+  const n = symbols.length, metal = Uint8Array.from(symbols, s => +isMetal(s)), mask = new Uint8Array(n)
+  if (!metal.includes(1)) return mask
+  const own: number[] = []
+  for (let k = 0; k < bonds.length; k += 2) if (metal[bonds[k]] && metal[bonds[k + 1]]) own.push(bonds[k], bonds[k + 1])
+  const { of, count } = molecules(n, own), size = new Uint32Array(count)
+  for (const m of of) size[m]++
+  for (let i = 0; i < n; i++) mask[i] = +(metal[i] === 1 && size[of[i]] >= 13)
+  return mask
+}
+/** The bonds that have at least one end outside the mask. */
+export function without(bonds: Uint32Array, mask: Uint8Array): Uint32Array {
+  let o = 0
+  const out = new Uint32Array(bonds.length)
+  for (let k = 0; k < bonds.length; k += 2) if (!mask[bonds[k]] || !mask[bonds[k + 1]]) { out[o++] = bonds[k]; out[o++] = bonds[k + 1] }
+  return out.slice(0, o)
 }

@@ -27,3 +27,5 @@ export function toSymbol(raw: string): string {
 }
 export const covalentRadius = (s: string): number => COVALENT[Z.get(s) ?? 0] ?? 1.5
 export const elementColor = (s: string): string => COLORS[s] ?? '#c06fb0'
+const NOT_METAL = new Set('X H He B C N O F Ne Si P S Cl Ar Ge As Se Br Kr Sb Te I Xe At Rn'.split(' '))
+export const isMetal = (s: string): boolean => !NOT_METAL.has(s)
