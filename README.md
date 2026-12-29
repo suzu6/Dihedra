@@ -30,6 +30,7 @@ In the settings file this is one entry. `{}` is enough; these are all the choice
   "sides": "both",        // each molecule from the nearer face; or "top", "bottom"
   "cutoff": "auto",       // adsorbed below this height in Å
   "axis": "auto",         // or "long", "normal", or {"from": [0], "to": [1, 2]} within the molecule
+  "height": "auto",       // from the "plane" of the outermost layer, or from the "nearest" surface atom
   "start": 60,            // first frame of the averages, to leave out the uptake
   "track": [896, 1019]    // any atom of up to three molecules
 }
@@ -99,7 +100,8 @@ Metal atoms that form a slab or a particle (13 or more bonded together) are draw
 - The free energy is −kT ln P of the raw histogram. No Jacobian is removed, and bins that were never visited stay white. It says nothing about convergence.
 - ± is the standard deviation over frames. Frames are correlated, so it is not an error bar.
 - g(r) stops at half the smallest cell width.
-- Height is the distance of a molecule's centre of mass from the mean plane of the outermost surface layer, along the surface normal, in the same frame. It follows a surface that drifts or vibrates, but not local bumps: the caption gives the spread of that layer, and a corrugated or stepped surface needs care.
+- Height is the distance of a molecule's centre of mass from the mean plane of the outermost surface layer, along the surface normal, in the same frame. It follows a surface that drifts or vibrates, but not local bumps, so it is only used on a flat face: one with at most 5% of its area more than 1 Å off that plane in the first frame.
+- On a stepped or rough surface the page and the figure show the distance to the nearest surface atom instead, up to 15 Å, and say so on the axis and in the caption. The density is then divided by the space that there is at each distance in the first frame, and the tilt is measured from the direction away from the atoms nearby. This distance is not a height: over a hollow site it is longer than the height above the plane, so do not compare cutoffs between the two. Coverage is per area of the cell's cross-section, without the risers of the steps. `"height": "plane"` can still be forced; the panels are then marked as not reliable.
 - What counts as adsorbed depends on the cutoff. The automatic one is where the density has fallen 90% of the way from the first peak to the valley behind it. The caption gives the cutoff, and the mean count for one 0.5 Å shorter and longer.
 - The tilt is measured from the outward normal and divided by its share for random orientations, sin θ. Without that, every molecule would seem to prefer lying flat.
 - The surface and the molecules are decided in the first frame. Reactions are not followed. Molecules bonded to a metal in that frame count as adsorbed; on any other surface they are taken for a part of it, until you name the surface by element.

@@ -3,8 +3,9 @@ import type { Frame, FrameSource } from './source.ts'
 import { frames } from './source.ts'
 import { cellVolume, cellWidths, invert, minImage, type MinImage } from './cell.ts'
 import { findBonds } from './bonds.ts'
-import { atomicMass, isMetal } from './elements.ts'
+import { atomicMass, covalentRadius, isMetal } from './elements.ts'
 import { formula } from './molecules.ts'
+import { NearestAtom } from './nearest.ts'
 
 /** Two sets of atoms, counted within one molecule in file order. The axis runs from the centre of one to the centre of the other. */
 export type AxisAtoms = { from: number[]; to: number[] }
@@ -21,14 +22,24 @@ export type AdsorptionOptions = {
   axis: 'auto' | 'long' | 'normal' | AxisAtoms
   /** First frame of the averages. Earlier frames still show in the time plots. */
   start: number
+  /**
+   * What the height is. 'plane' is the distance above the mean plane of the outermost layer, which only means something on a flat surface.
+   * 'nearest' is the distance from the nearest surface atom, which works on steps and rough surfaces. 'auto' takes the plane if the face is flat in the first frame.
+   */
+  height: 'auto' | 'plane' | 'nearest'
   /** Any atom of each molecule whose height is drawn on its own. */
   track: number[]
 }
-export const ADSORPTION_DEFAULTS: AdsorptionOptions = { surface: 'auto', sides: 'both', cutoff: 'auto', axis: 'auto', start: 0, track: [] }
+export const ADSORPTION_DEFAULTS: AdsorptionOptions = { surface: 'auto', sides: 'both', cutoff: 'auto', axis: 'auto', height: 'auto', start: 0, track: [] }
 
 /** Height step in Å. Cutoffs are rounded to it, so that counts are exact. */
 export const DZ = 0.1
 const LOW = -2, HIGH = 40, THETA = 18
+/** Distances from the nearest atom are followed up to here, in Å. */
+const REACH = 15
+/** A face is flat when at most this share of its area lies more than 1 Å off the plane of the outermost layer. */
+export const FLAT = 0.05
+const OFF = 1
 /** Thrown when the system has no surface to analyse, which is normal for most trajectories. */
 export class NoSurface extends Error {}
 
@@ -41,6 +52,10 @@ export type Surface = {
   /** Atoms of the outermost layer on each face. Their mean position is height zero, in every frame. */
   top: Uint32Array
   bottom: Uint32Array
+  /** Share of the area of each face, top first, that lies more than 1 Å above or below its reference layer, or where there is no atom at all. */
+  uneven: [number, number]
+  /** How far each face reaches below its reference layer, in Å. Infinity where a hole goes through. */
+  depth: [number, number]
 }
 /** What belongs to what, decided once from the first frame. */
 export type Plan = {
@@ -52,6 +67,8 @@ export type Plan = {
   moleculeOf: Int32Array
   species: Species[]
   notes: string[]
+  /** Surface atoms outside the reference layers, top first. */
+  loose: [number, number]
 }
 
 type System = { n: number; symbols: string[]; resnames?: string[] }
@@ -112,7 +129,7 @@ export function planAdsorption(sys: System, pos: ArrayLike<number>, cell: Cell |
 
   const { axis, gap } = openAxis(pos, ids, cell)
   if (gap < 4) throw new NoSurface('The surface atoms fill the cell in all directions, so there is no free face.')
-  const { top, bottom } = faces(pos, ids, along(cell, axis), notes)
+  const { top, bottom, loose } = faces(pos, ids, along(cell, axis)), { uneven, depth } = relief(symbols, pos, ids, cell, axis, top, bottom)
 
   // Everything else falls into molecules. Bonds to the surface do not count.
   const moleculeOf = new Int32Array(n).fill(-1), start = [0], atoms: number[] = [], parent: number[] = [], groups = new Map<string, number[]>()
@@ -132,7 +149,7 @@ export function planAdsorption(sys: System, pos: ArrayLike<number>, cell: Cell |
   // Two water molecules that touch in the first frame look like one, so everything made of H and O counts as water here.
   const wet = (f: string) => +/^(H\d*)?(O\d*)?$/.test(f)
   const species = [...groups].map(([formula, ids]) => ({ formula, ids })).sort((a, b) => wet(a.formula) - wet(b.formula) || b.ids.length - a.ids.length)
-  return { surface: { atoms: ids, axis, top, bottom }, start: Uint32Array.from(start), atoms: Uint32Array.from(atoms), parent: Uint32Array.from(parent), moleculeOf, species, notes }
+  return { surface: { atoms: ids, axis, top, bottom, uneven, depth }, start: Uint32Array.from(start), atoms: Uint32Array.from(atoms), parent: Uint32Array.from(parent), moleculeOf, species, notes, loose }
 }
 
 /** Marks the atoms of every bonded group that meets its own periodic copy in at least two directions. */
@@ -162,10 +179,10 @@ function sheets(pos: ArrayLike<number>, cell: Cell, first: Uint32Array, nb: Uint
 }
 
 /** The outermost layer of each face: from the outermost atom inwards until a gap of 0.6 Å, and at most 1.5 Å deep. */
-function faces(pos: ArrayLike<number>, ids: Uint32Array, a: ReturnType<typeof along>, notes: string[]): { top: Uint32Array; bottom: Uint32Array } {
+function faces(pos: ArrayLike<number>, ids: Uint32Array, a: ReturnType<typeof along>): { top: Uint32Array; bottom: Uint32Array; loose: [number, number] } {
   const o = a.pbc ? emptiest(pos, ids, a).mid : 0
   const q = Array.from(ids, i => { const s = a.at(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]) - o; return { i, u: a.pbc ? wrap(s, a.L) : s } }).sort((x, y) => x.u - y.u)
-  const side = (sign: 1 | -1, name: string): Uint32Array => {
+  const side = (sign: 1 | -1): { layer: Uint32Array; out: number } => {
     const s = sign > 0 ? [...q].reverse() : q, layers: number[][] = []
     let edge = NaN, last = NaN
     for (const { i, u } of s) {
@@ -174,11 +191,36 @@ function faces(pos: ArrayLike<number>, ids: Uint32Array, a: ReturnType<typeof al
     }
     // Single atoms that stick out are not the surface plane.
     const most = layers.reduce((m, l) => Math.max(m, l.length), 0), k = layers.findIndex(l => l.length >= most * 0.1)
-    const out = layers.slice(0, k).flat()
-    if (out.length) notes.push(`${out.length} surface atoms stick out of the ${name} face and are not used as its reference.`)
-    return Uint32Array.from(layers[k])
+    return { layer: Uint32Array.from(layers[k]), out: layers.slice(0, k).flat().length }
   }
-  return { top: side(1, 'top'), bottom: side(-1, 'bottom') }
+  const [t, b] = [side(1), side(-1)]
+  return { top: t.layer, bottom: b.layer, loose: [t.out, b.out] }
+}
+
+/** Compares both faces with the planes of their reference layers, on a grid of points: every point has the height of the outermost atom above it. */
+function relief(symbols: string[], pos: ArrayLike<number>, ids: Uint32Array, cell: Cell, axis: number, top: Uint32Array, bottom: Uint32Array): Pick<Surface, 'uneven' | 'depth'> {
+  const a = along(cell, axis), o = a.pbc ? emptiest(pos, ids, a).mid : 0, m = cell.m, [p, q] = [0, 1, 2].filter(k => k !== axis)
+  const row = (k: number) => [m[3 * k], m[3 * k + 1], m[3 * k + 2]], [A, B, C] = [row(p), row(q), row(axis)]
+  // In the plane, atoms are placed by the two other cell vectors, after a shift that keeps the slab whole in a skewed cell.
+  const flat = Float64Array.from([...A, ...B, ...a.n]), v = invert(flat), w = cellWidths(flat), P = Math.max(4, Math.ceil(w[0] / 0.7)), Q = Math.max(4, Math.ceil(w[1] / 0.7))
+  const hi = new Float64Array(P * Q).fill(-Infinity), lo = new Float64Array(P * Q).fill(Infinity)
+  const place = (i: number) => {
+    const s = a.at(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]) - o, k = a.pbc ? Math.floor(s / a.L) : 0, r = [0, 1, 2].map(c => pos[3 * i + c] - k * C[c])
+    return { u: s - k * a.L, f: [0, 1].map(c => r[0] * v[c] + r[1] * v[3 + c] + r[2] * v[6 + c]) }
+  }
+  for (const i of ids) {
+    const { u, f } = place(i), R = Math.max(2.2, 1.6 * covalentRadius(symbols[i])), x = f[0] * P, y = f[1] * Q, dx = (R / w[0]) * P, dy = (R / w[1]) * Q
+    for (let g = Math.ceil(x - dx); g <= x + dx; g++) for (let h = Math.ceil(y - dy); h <= y + dy; h++) {
+      const [s, t] = [(g - x) / P, (h - y) / Q]
+      if ((s * A[0] + t * B[0]) ** 2 + (s * A[1] + t * B[1]) ** 2 + (s * A[2] + t * B[2]) ** 2 > R * R) continue
+      const c = wrap(g, P) * Q + wrap(h, Q)
+      if (u > hi[c]) hi[c] = u
+      if (u < lo[c]) lo[c] = u
+    }
+  }
+  const mean = (l: Uint32Array) => l.reduce((s, i) => s + place(i).u, 0) / l.length, [zt, zb] = [mean(top), mean(bottom)]
+  const share = (h: Float64Array, z: number) => h.reduce((s, u) => s + +!(Math.abs(u - z) <= OFF), 0) / h.length
+  return { uneven: [share(hi, zt), share(lo, zb)], depth: [zt - hi.reduce((x, y) => Math.min(x, y), Infinity), lo.reduce((x, y) => Math.max(x, y), -Infinity) - zb] }
 }
 
 /** Eigenvectors of the spread of points about their centre, longest first, with their eigenvalues. */
@@ -220,6 +262,12 @@ export type Adsorption = {
   /** Mean area of one face in nm², and how many faces are measured. */
   area: number
   sides: 1 | 2
+  /** How the heights were measured. */
+  method: 'plane' | 'nearest'
+  /** Largest share of a measured face, in the first frame, that is more than 1 Å off the plane of its outermost layer. */
+  uneven: number
+  /** With method 'nearest': the space at each distance in nm³, over all measured faces, scaled to `area`. */
+  space: Float64Array | null
   /** How far the atoms of the reference layer lie from their mean height, in Å (standard deviation). */
   roughness: number
   referenceAtoms: [number, number]
@@ -247,12 +295,27 @@ export class AdsorptionAnalyzer {
   private notes: string[]
   private cell: Cell | null = null
   private mi: MinImage = () => {}
+  private method: 'plane' | 'nearest'
+  private uneven: number
+  private space: Float64Array | null = null
+  private area0: number
+  private calm = 0
+  private change = 0
 
   constructor(sys: System, first: Pick<Frame, 'pos' | 'cell'>, frameCount: number, options: Partial<AdsorptionOptions> = {}, plan?: Plan) {
     const o = (this.o = { ...ADSORPTION_DEFAULTS, ...options })
     this.sys = sys
     const p = (this.plan = plan ?? planAdsorption(sys, first.pos, first.cell, o))
+    const faces = o.sides === 'both' ? [0, 1] : [o.sides === 'top' ? 0 : 1]
+    this.uneven = Math.max(...faces.map(k => p.surface.uneven[k]))
+    this.method = o.height === 'auto' ? (this.uneven > FLAT ? 'nearest' : 'plane') : o.height
     this.notes = [...p.notes]
+    for (const k of faces) if (p.loose[k]) {
+      const name = ['top', 'bottom'][k]
+      if (this.method === 'plane') this.notes.push(`${p.loose[k]} surface atoms stick out of the ${name} face and are not used as its reference.`)
+      else if (o.surface === 'auto' && !p.surface.atoms.every(i => isMetal(sys.symbols[i]))) this.notes.push(`${p.loose[k]} atoms that stick out of the ${name} face are taken for a part of the surface. If they are adsorbed molecules, name the elements of the surface.`)
+    }
+    if (this.method === 'plane' && this.uneven > FLAT) this.notes.push(`The surface is not flat: ${(100 * this.uneven).toFixed(0)}% of its area is more than 1 Å off the plane that heights are measured from. Heights, density, adsorbed count and tilt are not reliable there. Use height "nearest".`)
     const main = o.species === undefined ? p.species[0] : p.species.find(s => s.formula === o.species)
     if (!main) throw new Error(`No molecule ${o.species} outside the surface. There are ${p.species.slice(0, 12).map(s => s.formula).join(', ')}.`)
     this.main = main
@@ -264,7 +327,10 @@ export class AdsorptionAnalyzer {
     const g = this.reference(first.pos, first.cell!)
     // Between two faces, no molecule is farther from the nearer one than half the gap.
     const free = g.a.pbc ? (g.a.L - (g.top - g.bottom)) / (o.sides === 'both' ? 2 : 1) : HIGH
-    this.bins = Math.max(10, Math.floor((Math.min(HIGH, free) - LOW) / DZ + 1e-6))
+    this.calm = Math.sqrt(g.spread)
+    this.area0 = cellVolume(first.cell!.m) / g.a.L / 100
+    if (this.method === 'nearest') { this.space = this.volumes(first.pos, first.cell!, g); this.bins = this.space.length }
+    else this.bins = Math.max(10, Math.floor((Math.min(HIGH, free) - LOW) / DZ + 1e-6))
     this.counts = new Uint16Array(this.bins * frameCount)
     this.profile = p.species.slice(0, 4).map(() => new Float64Array(this.bins))
     if (!p.species.slice(0, 4).includes(main)) this.profile.push(new Float64Array(this.bins))
@@ -275,6 +341,33 @@ export class AdsorptionAnalyzer {
       if (m < 0) throw new Error(`Atom ${atom} is not part of a molecule on the surface.`)
       return { atom, m, height: new Float64Array(frameCount).fill(NaN) }
     })
+  }
+
+  /** The space at each distance from the surface in the first frame, in nm³, from points spread evenly outside the slab. Around a step it is not simply area × thickness. */
+  private volumes(pos: ArrayLike<number>, cell: Cell, g: ReturnType<AdsorptionAnalyzer['reference']>): Float64Array {
+    const { a, o } = g, s = this.plan.surface, near = new NearestAtom(pos, s.atoms, cell, s.axis), [p, q] = [0, 1, 2].filter(k => k !== s.axis), m = cell.m
+    let lo = Infinity, hi = -Infinity
+    for (const i of s.atoms) { const x = a.at(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]) - o, u = a.pbc ? wrap(x, a.L) : x; lo = Math.min(lo, u); hi = Math.max(hi, u) }
+    // Space under the lowest open point of a face is inside the solid. With a hole through the slab, all of it is open.
+    const mid = (lo + hi) / 2, top = Math.max(mid, g.top - s.depth[0]), bottom = Math.min(mid, g.bottom + s.depth[1])
+    const up = hi + REACH - top, down = bottom - lo + REACH, gap = a.pbc ? a.L + bottom - top : Infinity, whole = gap <= up + down, len = whole ? gap : up + down
+    // Columns of points along the normal, spread evenly over the face and each with its own offset, count the space with little noise.
+    const K = 300, N = Math.ceil(len / DZ), out = new Float64Array(Math.round((REACH - LOW) / DZ)), each = ((cellVolume(m) / a.L) * len) / (K * N) / 1000
+    for (let i = 0; i < K * N; i++) {
+      const c = Math.floor(i / N), [x, y, t] = [c * 0.7548776662466927, c * 0.5698402909980532, c * 0.6180339887498949].map(v => v - Math.floor(v)), h = ((i % N) + t) * (len / N), u = whole || h < up ? top + h : bottom - (h - up)
+      if (!this.facing(u, g)) continue
+      const d = near.distance(x * m[3 * p] + y * m[3 * q] + (o + u) * a.n[0], x * m[3 * p + 1] + y * m[3 * q + 1] + (o + u) * a.n[1], x * m[3 * p + 2] + y * m[3 * q + 2] + (o + u) * a.n[2], REACH)
+      if (d < REACH) out[Math.floor((d - LOW) / DZ)] += each
+    }
+    let end = out.length
+    while (end > 20 && !out[end - 1]) end--
+    return out.slice(0, end)
+  }
+  /** Whether a place along the normal belongs to a measured face. The middles of the slab and of the gap divide the two. */
+  private facing(u: number, g: { a: { L: number; pbc: boolean }; top: number; bottom: number }): boolean {
+    if (this.o.sides === 'both') return true
+    const x = u - (g.top + g.bottom) / 2, isTop = g.a.pbc ? wrap(x, g.a.L) < g.a.L / 2 : x > 0
+    return isTop === (this.o.sides === 'top')
   }
 
   private shown(): Species[] {
@@ -343,12 +436,15 @@ export class AdsorptionAnalyzer {
     if (cell !== this.cell) this.mi = minImage((this.cell = cell))
     const g = this.reference(pos, cell), { L, pbc, n, at } = g.a, thick = g.top - g.bottom
     this.rough += g.spread
+    this.change = Math.max(this.change, Math.abs(Math.sqrt(g.spread) - this.calm))
+    const near = this.method === 'nearest' ? new NearestAtom(pos, plan.surface.atoms, cell, plan.surface.axis) : null, reach = LOW + bins * DZ
     const average = f >= o.start
     let sign = 1
     const height = (m: number): number => {
       const k = this.whole(m, pos), x = this.xyz, s = plan.start[m]
       let X = 0, Y = 0, Z = 0, W = 0
       for (let q = 0; q < k; q++) { const w = this.mass[plan.atoms[s + q]]; X += w * x[3 * q]; Y += w * x[3 * q + 1]; Z += w * x[3 * q + 2]; W += w }
+      if (near) return this.facing(at(X / W, Y / W, Z / W) - g.o, g) ? near.distance(X / W, Y / W, Z / W, reach, true) : Infinity
       let u = at(X / W, Y / W, Z / W) - g.o - g.bottom
       if (pbc) u = wrap(u, L)
       // u runs from the bottom face through the slab and the free space to the next bottom face. Negative heights are inside the slab.
@@ -367,10 +463,10 @@ export class AdsorptionAnalyzer {
         if (main) this.counts[f * bins + b]++
         if (!average) continue
         this.profile[j][b]++
-        if (main && this.axis) { const t = this.angle(m, n, sign); if (Number.isFinite(t)) this.tilt[b * THETA + Math.min(THETA - 1, Math.floor((t / (this.axis.polar ? 180 : 90)) * THETA))]++ }
+        if (main && this.axis) { const t = this.angle(m, near ? near.normal : n, sign); if (Number.isFinite(t)) this.tilt[b * THETA + Math.min(THETA - 1, Math.floor((t / (this.axis.polar ? 180 : 90)) * THETA))]++ }
       }
     })
-    for (const t of this.tracks) t.height[f] = height(t.m)
+    for (const t of this.tracks) { const h = height(t.m); t.height[f] = h < Infinity ? h : NaN }
     if (average) { this.averaged++; this.area += cellVolume(cell.m) / L / 100 }
     this.seen++
   }
@@ -393,14 +489,19 @@ export class AdsorptionAnalyzer {
   result(): Adsorption {
     const { o, bins } = this, sides = o.sides === 'both' ? 2 : 1, area = this.area / Math.max(1, this.averaged)
     // Å × nm² to nm³.
-    const volume = area * sides * (DZ / 10) * Math.max(1, this.averaged), s = this.plan.surface
+    const times = Math.max(1, this.averaged), volume = area * sides * (DZ / 10) * times, s = this.plan.surface, notes = [...this.notes]
+    // The cell may breathe; the shape of the surface is that of the first frame.
+    const space = this.space && this.space.map(v => (v * area) / this.area0)
+    const rho = space ? (v: number, b: number) => (space[b] ? v / space[b] / times : 0) : (v: number) => v / volume, roughness = Math.sqrt(this.rough / Math.max(1, this.seen))
+    if (this.method === 'plane' && this.uneven <= FLAT && roughness > 0.5) notes.push(`The outermost layer spreads by ${roughness.toFixed(1)} Å around its mean plane, so heights are uncertain by about as much. Height "nearest" follows the surface.`)
+    if (this.method === 'nearest' && this.change > 0.5) notes.push('The surface changes its shape during the run. Distances follow it, but the density is divided by the space around the surface of the first frame.')
     return {
       options: o, species: this.main.formula, molecules: this.main.ids.length, others: this.plan.species.map(q => q.formula), frames: this.seen, low: LOW, bins,
       counts: this.counts.subarray(0, this.seen * bins),
-      density: this.shown().map((q, j) => ({ formula: q.formula, rho: this.profile[j].map(v => v / volume) })).sort((a, b) => +(b.formula === this.main.formula) - +(a.formula === this.main.formula)),
+      density: this.shown().map((q, j) => ({ formula: q.formula, rho: this.profile[j].map(rho) })).sort((a, b) => +(b.formula === this.main.formula) - +(a.formula === this.main.formula)),
       tilt: this.axis && { counts: this.tilt.slice(), bins: THETA, max: this.axis.polar ? 180 : 90, what: this.axis.what, flat: this.axis.kind === 'long' ? 90 : this.axis.kind === 'normal' ? 0 : null },
       tracks: this.tracks.map(t => ({ atom: t.atom, atoms: Array.from(this.plan.atoms.subarray(this.plan.start[t.m], this.plan.start[t.m + 1])), label: `${this.sys.symbols[t.atom]}(${t.atom})`, height: t.height.slice(0, this.seen) })),
-      area, sides, roughness: Math.sqrt(this.rough / Math.max(1, this.seen)), referenceAtoms: [s.top.length, s.bottom.length], notes: this.notes,
+      area, sides, method: this.method, uneven: this.uneven, space, roughness, referenceAtoms: [s.top.length, s.bottom.length], notes,
     }
   }
 }
@@ -438,7 +539,7 @@ export type Adsorbed = {
 
 /** Applies a height cutoff to the histograms, without going through the trajectory again. */
 export function adsorbed(a: Adsorption, cutoff: AdsorptionOptions['cutoff'] = a.options.cutoff): Adsorbed {
-  const auto = cutoff === 'auto', c = auto ? firstLayerEnd(a) : cutoff
+  const auto = cutoff === 'auto', c = auto ? firstLayerEnd(a) : a.method === 'nearest' ? Math.min(cutoff, +(a.low + a.bins * DZ).toFixed(1)) : cutoff
   const upto = (z: number) => Math.max(0, Math.min(a.bins, Math.round((z - a.low) / DZ)))
   const count = (z: number) => { const out = new Float64Array(a.frames), e = upto(z); for (let f = 0; f < a.frames; f++) for (let b = 0; b < e; b++) out[f] += a.counts[f * a.bins + b]; return out }
   const n = count(c), from = a.options.start, k = Math.max(1, a.frames - from)
