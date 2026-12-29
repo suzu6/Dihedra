@@ -7,6 +7,7 @@ import { summary } from '../core/stats.ts'
 import { fit, MAX_MEASUREMENTS, normalizeSpec, type PanelKind, type Spec } from '../spec.ts'
 import { Scene } from '../figure/scene.ts'
 import { buildFigure, energyMap, strip, type Figure } from '../figure/figure.ts'
+import { anchor, formatValue, labelText, placeLabels } from '../figure/labels.ts'
 import { esc, n2, PAPER, type Plot, type Theme } from '../figure/svg.ts'
 import { Renderer } from './renderer.ts'
 import { waterBox } from './bench.ts'
@@ -41,7 +42,7 @@ const ser = (atoms: number[]): Float64Array => {
   return seriesCache.get(k)!
 }
 const name = (i: number) => (t.names?.[i] ?? t.symbols[i]) + `(${i})`
-const fmt = (v: number, atoms: number[]) => (Number.isFinite(v) ? v.toFixed(atoms.length === 2 ? 2 : 1).replace('-', '−') : '–') + (atoms.length === 2 ? ' Å' : '°')
+const fmt = (v: number, atoms: number[]) => formatValue(v, kindOf({ label: '', atoms })) || '–'
 
 function rot(yaw: number, pitch: number, r = [1, 0, 0, 0, 1, 0, 0, 0, 1]): number[] {
   const [c, s, C, S] = [Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch)]
@@ -67,12 +68,13 @@ function overlay(): void {
   const p = t.frames[spec.frame], mi = minImage(t.cells[spec.frame]), dark = spec.view.background === 'dark'
   const k = Math.min(renderer.canvas.clientWidth, renderer.canvas.clientHeight) / 2 / spec.view.extent
   const halo = dark ? '#12161c' : '#ffffff', ink = dark ? '#ffffff' : '#101418'
-  const text = (x: number, y: number, s: string) => `<text x="${n2(x)}" y="${n2(y)}" text-anchor="middle" font-size="15" font-weight="700" fill="${ink}" stroke="${halo}" stroke-width="5" stroke-linejoin="round" paint-order="stroke">${esc(s)}</text>`
+  const text = (x: number, y: number, s: string, size = 15) => `<text x="${n2(x)}" y="${n2(y)}" text-anchor="middle" font-size="${n2(size)}" font-weight="700" fill="${ink}" stroke="${halo}" stroke-width="5" stroke-linejoin="round" paint-order="stroke">${esc(s)}</text>`
   let s = ''
+  const labels: { at: [number, number]; text: string }[] = []
   const one = (atoms: number[], color: string, label: string, off: number) => {
     const q = chain(p, atoms, mi).map(project)
-    const m = atoms.length === 4 ? [(q[1][0] + q[2][0]) / 2, (q[1][1] + q[2][1]) / 2] : atoms.length === 3 ? q[1] : [(q[0][0] + q[q.length - 1][0]) / 2, (q[0][1] + q[q.length - 1][1]) / 2]
-    s += `<path d="M${q.map(a => `${n2(a[0])} ${n2(a[1])}`).join('L')}" fill="none" stroke="${color}" stroke-width="4" stroke-linecap="round" stroke-dasharray="9 7" stroke-dashoffset="${off * 8}"/>` + text(m[0], m[1] - 12, label)
+    s += `<path d="M${q.map(a => `${n2(a[0])} ${n2(a[1])}`).join('L')}" fill="none" stroke="${color}" stroke-width="4" stroke-linecap="round" stroke-dasharray="9 7" stroke-dashoffset="${off * 8}"/>`
+    labels.push({ at: anchor(q), text: labelText({ label, atoms }, ser(atoms)[spec.frame], spec.view.values) })
   }
   spec.measurements.forEach((m, i) => one(m.atoms, `var(--s${i})`, m.label, i))
   if (picked.length > 1) one(picked, ink, '', 0)
@@ -80,6 +82,8 @@ function overlay(): void {
     const q = project([p[3 * a], p[3 * a + 1], p[3 * a + 2]]), r = scene.radius(a, spec.view) * k
     s += `<circle cx="${n2(q[0])}" cy="${n2(q[1])}" r="${n2(r + 4)}" fill="none" stroke="${ink}" stroke-width="3"/>` + text(q[0], q[1] + 5, String(i + 1))
   })
+  const { clientWidth: w, clientHeight: h } = renderer.canvas
+  placeLabels(labels, { x: 6, y: 6, w: w - 12, h: h - 12 }, 15).forEach((l, i) => { if (l) s += text(l.x, l.y, labels[i].text, l.size) })
   $('over').innerHTML = s
 }
 function pickAt(x: number, y: number): number {
@@ -288,6 +292,7 @@ function syncControls(): void {
     if (el.tagName === 'SELECT' && ![...el.options].some(o => o.value === String(f[k]))) el.add(new Option(String(f[k]), String(f[k])))
     el.value = String(f[k])
   }
+  input('values').checked = v.values
   input('perFrame').value = spec.time ? String(spec.time.perFrame) : ''
   document.querySelectorAll<HTMLInputElement>('#panels input').forEach(c => { c.checked = f.panels.includes(c.value as PanelKind) })
   const els = [...new Set(t.symbols)]
@@ -306,6 +311,7 @@ function setupControls(): void {
     if (k === 'temperature' && !((v as number) >= 1 && (v as number) <= 1e5)) return syncControls()
     ;(spec.figure as any)[k] = v; drawPlots(); after()
   })
+  input('values').addEventListener('change', () => { spec.view.values = input('values').checked; after() })
   input('perFrame').addEventListener('change', () => { const v = +input('perFrame').value; if (v > 0) spec.time = { perFrame: v, unit: spec.time?.unit ?? 'ps' }; else delete spec.time; drawPlots(); after() })
   $('panels').addEventListener('change', () => { spec.figure.panels = [...document.querySelectorAll<HTMLInputElement>('#panels input:checked')].map(c => c.value as PanelKind); after() })
   for (const id of ['rdfA', 'rdfB']) input(id).addEventListener('change', () => { spec.figure.rdf.pair = [input('rdfA').value, input('rdfB').value]; after() })

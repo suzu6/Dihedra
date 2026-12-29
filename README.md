@@ -7,7 +7,8 @@ Click atoms in a molecular dynamics trajectory, and get the publication figure o
 1. Open a trajectory (`.xyz`, extended XYZ or `.pdb`), or a single structure.
 2. Click 2, 3 or 4 atoms to track a distance, an angle or a dihedral over all frames.
 3. Click a point in the time series or a basin in the free-energy map to see that moment in 3D.
-4. Export the structure, time series, distributions, free-energy map and g(r) as one SVG or 600 dpi PNG, at the printed width of a journal column.
+4. Read the current value next to each measurement in 3D. `"values": false` in the view, or the 数値 box, leaves only the names.
+5. Export the structure, time series, distributions, free-energy map and g(r) as one SVG or 600 dpi PNG, at the printed width of a journal column.
 
 ## Run
 
