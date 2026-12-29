@@ -12,6 +12,8 @@ export type View = {
   background: 'white' | 'dark'
   solvent: 'show' | 'thin' | 'hide'
   atomScale: number
+  /** Write the value at this frame next to the name of each measurement. */
+  values: boolean
 }
 export type FigureOptions = {
   /** Printed width in mm. 85 fits one journal column, 178 fits two. */
@@ -45,6 +47,7 @@ export function normalizeSpec(raw: unknown, t: Trajectory): Spec {
     v === undefined ? d : typeof v === 'number' && v >= lo && v <= hi ? v : fail(`${what} must be a number from ${lo} to ${hi}.`)
   const pick = <T extends string>(v: unknown, d: T, all: readonly T[], what: string): T =>
     v === undefined ? d : all.includes(v as T) ? (v as T) : fail(`${what} must be one of ${all.join(', ')}.`)
+  const flag = (v: unknown, d: boolean, what: string): boolean => (v === undefined ? d : typeof v === 'boolean' ? v : fail(`${what} must be true or false.`))
   const vec = (v: unknown, d: number[], what: string): number[] =>
     v === undefined ? d : Array.isArray(v) && v.length === d.length && v.every(x => Number.isFinite(x)) ? v.map(Number) : fail(`${what} must be ${d.length} numbers.`)
 
@@ -77,6 +80,7 @@ export function normalizeSpec(raw: unknown, t: Trajectory): Spec {
       background: pick(v.background, 'white', ['white', 'dark'], 'view.background'),
       solvent: pick(v.solvent, 'thin', ['show', 'thin', 'hide'], 'view.solvent'),
       atomScale: num(v.atomScale, 1, 0.2, 4, 'view.atomScale'),
+      values: flag(v.values, true, 'view.values'),
     },
     figure: {
       width: num(f.width, 178, 40, 400, 'figure.width'),

@@ -1,8 +1,9 @@
 import type { Measurement } from '../core/types.ts'
 import type { View } from '../spec.ts'
 import { fogPerAngstrom, type Scene } from './scene.ts'
-import { chain } from '../core/measure.ts'
+import { chain, value } from '../core/measure.ts'
 import { minImage } from '../core/cell.ts'
+import { anchor, labelText, placeLabels } from './labels.ts'
 import { esc, n2, type Box, type Theme } from './svg.ts'
 
 const SVG_LIMIT = 6000
@@ -57,12 +58,14 @@ export function snapshot(sc: Scene, frame: number, v: View, ms: Measurement[], b
   items.sort((x, y) => x[0] - y[0])
   const defs = v.style === 'soft' ? [...grads].map(([col, id]) => `<radialGradient id="${id}" cx=".36" cy=".32" r=".75"><stop offset="0" stop-color="${mix(col, '#ffffff', 0.75)}"/><stop offset=".35" stop-color="${col}"/><stop offset="1" stop-color="${mix(col, '#000000', 0.42)}"/></radialGradient>`).join('') : ''
   let over = ''
-  ms.forEach((m, j) => {
-    const q = chain(p, m.atoms, minImage(sc.t.cells[frame])).map(a => proj(a[0], a[1], a[2]))
-    const mid = m.atoms.length === 3 ? q[1] : [(q[0][0] + q[q.length - 1][0]) / 2, (q[0][1] + q[q.length - 1][1]) / 2]
-    const mark = m.atoms.length === 4 ? [(q[1][0] + q[2][0]) / 2, (q[1][1] + q[2][1]) / 2] : mid
-    over += `<path d="M${q.map(a => `${n2(a[0])} ${n2(a[1])}`).join('L')}" fill="none" stroke="${th.series[j]}" stroke-width="${n2(fs * 0.22)}" stroke-dasharray="${n2(fs * 0.5)} ${n2(fs * 0.35)}" stroke-dashoffset="${n2(j * fs * 0.42)}" stroke-linecap="round"/>` +
-      `<text x="${n2(mark[0])}" y="${n2(mark[1] - fs * 0.7)}" text-anchor="middle" font-size="${n2(fs * 1.15)}" font-weight="700" fill="${dark ? '#ffffff' : th.ink}" stroke="${bg}" stroke-width="${n2(fs * 0.4)}" stroke-linejoin="round" paint-order="stroke">${esc(m.label)}</text>`
+  const labels = ms.map((m, j) => {
+    const c3 = chain(p, m.atoms, minImage(sc.t.cells[frame])), q = c3.map(a => proj(a[0], a[1], a[2]))
+    over += `<path d="M${q.map(a => `${n2(a[0])} ${n2(a[1])}`).join('L')}" fill="none" stroke="${th.series[j]}" stroke-width="${n2(fs * 0.22)}" stroke-dasharray="${n2(fs * 0.5)} ${n2(fs * 0.35)}" stroke-dashoffset="${n2(j * fs * 0.42)}" stroke-linecap="round"/>`
+    return { at: anchor(q), text: labelText(m, value(c3), v.values) }
+  })
+  // Labels come after all lines, so no line crosses a number.
+  placeLabels(labels, b, fs * 1.15).forEach((l, j) => {
+    if (l) over += `<text x="${n2(l.x)}" y="${n2(l.y)}" text-anchor="middle" font-size="${n2(l.size)}" font-weight="700" fill="${dark ? '#ffffff' : th.ink}" stroke="${bg}" stroke-width="${n2(fs * 0.4)}" stroke-linejoin="round" paint-order="stroke">${esc(labels[j].text)}</text>`
   })
   return `<defs><clipPath id="clip"><rect x="${n2(b.x)}" y="${n2(b.y)}" width="${n2(b.w)}" height="${n2(b.h)}"/></clipPath>${defs}</defs><g clip-path="url(#clip)">` +
     (dark ? `<rect x="${n2(b.x)}" y="${n2(b.y)}" width="${n2(b.w)}" height="${n2(b.h)}" fill="${bg}"/>` : '') + items.map(i => i[1]).join('') + over + '</g>'

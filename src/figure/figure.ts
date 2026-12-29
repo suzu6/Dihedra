@@ -96,6 +96,7 @@ export function buildFigure(t: Trajectory, s: Spec, pre: Precomputed = {}, th: T
   // Margins inside a panel slot: room for axis labels at the left and bottom, the letter at the top.
   const inner = (b: Box): Box => ({ x: b.x + fs * 4.4, y: b.y + fs * 1.6, w: b.w - fs * 5.6, h: b.h - fs * 4.6 })
   if (has('structure')) small.push({ h: 1, draw: b => snapshot(pre.scene ?? new Scene(t), s.frame, s.view, ms, { ...b, x: b.x + fs, w: b.w - fs, y: b.y + fs * 0.4, h: b.h - fs * 0.8 }, fs, th) })
+  if (has('structure')) caption.push(`Structure: frame ${s.frame}${s.time ? ` at ${+(s.frame * s.time.perFrame).toPrecision(8)} ${s.time.unit}` : ''}, counting from 0${ms.length && s.view.values ? '; the values next to it are of this frame' : ''}.`)
   if (has('fes')) {
     if (ms.length < 2) notes.push('The free-energy map needs two measurements.')
     else {
