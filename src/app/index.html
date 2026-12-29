@@ -27,7 +27,7 @@
       <button id="run" aria-label="再生">再生</button>
       <input id="seek" type="range" min="0" value="0" aria-label="フレーム">
       <output id="now"></output>
-      <label class="field">速さ <select id="speed"><option value="10">10</option><option value="30" selected>30</option><option value="60">60</option><option value="240">240</option></select> コマ/秒</label>
+      <label class="field">速さ <select id="speed"><option value="1">1</option><option value="2">2</option><option value="5">5</option><option value="10" selected>10</option><option value="30">30</option><option value="60">60</option><option value="240">240</option></select> コマ/秒</label>
     </div>
     <div id="look">
       <label class="field">見た目 <select id="style"><option value="soft">立体</option><option value="flat">輪郭線</option></select></label>
@@ -38,14 +38,15 @@
     </div>
   </section>
   <section id="side" aria-label="測定">
+    <h2 class="bar">測定</h2>
     <div id="list"></div>
-    <div id="strips"></div>
-    <div id="mapwrap"><div id="map"></div></div>
+    <div id="stripwrap"><h2 class="bar">時系列<small>クリックかドラッグでその時刻へ</small></h2><div id="strips"></div></div>
+    <div id="mapwrap"><h2 class="bar">自由エネルギー図<small>クリックでその形へ</small></h2><div id="mapbody"><div id="map"></div><p id="maphelp"></p></div></div>
   </section>
 </main>
 <section id="paper" aria-label="論文図">
+  <h2 class="bar">論文図<small>このままSVGかPNGで保存できます</small></h2>
   <div id="opts">
-    <h2>論文図</h2>
     <fieldset id="panels"><legend>入れる図</legend></fieldset>
     <label class="field">幅 <select id="width"><option value="85">1段 85 mm</option><option value="178">2段 178 mm</option></select></label>
     <label class="field">文字 <select id="fontSize"><option>6</option><option>7</option><option>8</option><option>9</option></select> pt</label>

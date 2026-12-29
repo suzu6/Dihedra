@@ -26,6 +26,8 @@ const SAMPLES: { id: string; name: string; file: string; spec: object }[] = [
 let t: Trajectory, scene: Scene, spec: Spec
 let picked: number[] = []
 let playing = false
+/** When the last frame was shown while playing, or 0 to start counting at the next tick. */
+let shownAt = 0
 let sampleId = ''
 let renderer: Renderer
 let figure: Figure | null = null
@@ -166,10 +168,12 @@ function drawPlots(): void {
   const H = ms.length ? ms.length * (one + gap) + 36 : 0
   box.innerHTML = ms.length ? `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="測定値の時系列">${plots.map(p => p.svg).join('')}<path id="cur" stroke="var(--ink)" stroke-width="1.5"/><g id="curdots"></g></svg>` : ''
   const el = $('map')
+  $('stripwrap').hidden = !ms.length
   $('mapwrap').hidden = ms.length < 2
   map = null
   if (ms.length > 1) {
-    const w = Math.min(el.clientWidth, 460), h = w * 0.76
+    $('maphelp').textContent = `${ms[0].label} と ${ms[1].label} の組み合わせが、どれだけ現れたかの地図です。\n色が濃いほどよく現れる安定な形、白は一度も現れなかった形です。\n黄色い点が、いま3Dに出ているコマです。`
+    const w = Math.min(el.clientWidth, 620), h = w * 0.76
     map = energyMap({ x: 58, y: 8, w: w - 66, h: h - 50 }, spec, ser(ms[0].atoms), ser(ms[1].atoms), fs, PAPER)
     el.innerHTML = `<svg viewBox="0 0 ${w} ${h}" style="width:${w}px" height="${h}" role="img" aria-label="自由エネルギー図。クリックするとその状態のフレームへ移動">${map.svg}<circle id="mapdot" r="6" fill="var(--key)" stroke="#101418" stroke-width="2"/></svg>`
   } else el.innerHTML = ''
@@ -217,6 +221,7 @@ function setupPlots(): void {
 }
 function setPlaying(on: boolean): void {
   playing = on && t.frames.length > 1
+  shownAt = 0
   $('run').textContent = playing ? '停止' : '再生'
   if (!playing) changed()
 }
@@ -406,11 +411,11 @@ async function bench(): Promise<object[]> {
 }
 
 function loop(): void {
-  let last = 0
   const tick = (now: number) => {
     if (t) {
       const dt = 1000 / +input('speed').value
-      if (playing && now - last >= dt - 1) { const step = Math.max(1, Math.min(8, Math.floor((now - last) / dt))); last = now; go((spec.frame + step) % t.frames.length) }
+      if (playing && !shownAt) shownAt = now
+      if (playing && now - shownAt >= dt - 1) { const step = Math.max(1, Math.min(8, Math.floor((now - shownAt) / dt))); shownAt = now; go((spec.frame + step) % t.frames.length) }
       if (dirty) { dirty = false; renderer.draw(spec.frame, spec.view); overlay() }
     }
     requestAnimationFrame(tick)
