@@ -1,0 +1,110 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { atomTable, describe, findBonds, measureAll, parseAny, parseAtoms, parseXyz, series } from '../src/index.ts'
+import { formula, molecules } from '../src/core/molecules.ts'
+
+const root = fileURLToPath(new URL('..', import.meta.url))
+const run = (...a: string[]) => { const r = spawnSync(process.execPath, ['cli/dihedra.ts', ...a], { cwd: root, encoding: 'utf8' }); return { code: r.status, out: r.stdout, err: r.stderr } }
+const ALA = 'examples/ala2.dtrj', WATER = 'examples/ala2-water.dtrj'
+const load = (f: string) => parseAny(readFileSync(join(root, f)))
+const tmp = mkdtempSync(join(tmpdir(), 'dihedra-'))
+
+test('molecules are numbered by their first atom, whatever the order of the bonds', () => {
+  const m = molecules(7, [5, 6, 4, 2, 2, 0, 6, 1])
+  assert.deepEqual([[...m.of], m.count], [[0, 1, 0, 2, 0, 1, 1], 3])
+  assert.equal(formula(['O', 'H', 'C', 'H', 'Cl']), 'CH2ClO')
+  assert.equal(formula(['O', 'H', 'H']), 'H2O')
+})
+
+test('info tells apart the solute and the water, and gives the cell', () => {
+  const d = JSON.parse(run('info', WATER).out)
+  assert.deepEqual(d.molecules.kinds.map((k: any) => [k.formula, k.count, k.firstMolecule]), [['C6H12N2O2', 1, 0], ['H2O', 676, 1]])
+  assert.equal(d.atoms, 22 + 3 * 676)
+  assert.equal(d.periodic, 'all frames')
+  assert.deepEqual(d.cell.angles, [90, 90, 90])
+})
+
+test('info reports skewed, changing and partly missing cells', () => {
+  const frame = (l: string) => `1\n${l}\nC 0 0 0\n`
+  const d = describe(parseXyz(frame('Lattice="10 0 0 5 8.660254 0 0 0 12"') + frame('Lattice="11 0 0 5 8.660254 0 0 0 12"')))
+  assert.deepEqual([d.cell!.lengths, d.cell!.angles, d.cell!.constant], [[10, 10, 12], [90, 90, 60], false])
+  const partly = describe(parseXyz(frame('Lattice="10 0 0 0 10 0 0 0 10"') + frame('')))
+  assert.equal(partly.periodic, 'some frames')
+  assert.equal(partly.notes.length, 1)
+})
+
+test('atoms lists names and bonded neighbours, and filters combine', () => {
+  const t = load(ALA)
+  assert.deepEqual(atomTable(t, { name: 'CA' }), [{ index: 8, element: 'C', name: 'CA', resname: 'ALA', molecule: 0, bonded: [6, 9, 10, 14] }])
+  const rows = run('atoms', WATER, '--molecule', '1', '--element', 'O').out.trim().split('\n')
+  assert.deepEqual(rows, ['index,element,name,resname,molecule,bonded', '22,O,O,HOH,1,23 24'])
+  assert.throws(() => atomTable(t, { molecule: 1 }), /numbered 0 to 0/)
+  assert.throws(() => atomTable(t, { element: 'Zn' }), /This file has H, C, O, N/)
+  assert.throws(() => atomTable(parseXyz('1\n\nC 0 0 0\n'), { name: 'CA' }), /no atom names/)
+})
+
+test('measure writes the values of the app, with units in the header', () => {
+  const r = run('measure', ALA, '4,6,8,14', '5,17')
+  const lines = r.out.trimEnd().split('\n')
+  assert.equal(lines[0], 'frame,dihedral_4-6-8-14_deg,distance_5-17_angstrom')
+  const t = load(ALA), phi = series(t, { label: '', atoms: [4, 6, 8, 14] }), d = series(t, { label: '', atoms: [5, 17] })
+  assert.deepEqual(lines.slice(1), Array.from(phi, (v, f) => `${f},${v.toFixed(4)},${d[f].toFixed(4)}`))
+  assert.equal(r.code, 0)
+})
+
+test('measure -o writes the same CSV and prints a report that names the atoms', () => {
+  const out = join(tmp, 'a.csv')
+  const report = JSON.parse(run('measure', ALA, '4,6,8,14', '-o', out).out)
+  assert.equal(readFileSync(out, 'utf8'), run('measure', ALA, '4,6,8,14').out)
+  assert.deepEqual(report.measurements[0].atoms.map((a: any) => a.name), ['C', 'N', 'CA', 'C'])
+  assert.deepEqual(report.measurements[0].bonded, [true, true, true])
+  assert.deepEqual(report.notes, [])
+})
+
+test('the report points at chains that are not bonded, and at undefined values', () => {
+  const t = load(ALA)
+  assert.match(measureAll(t, [[4, 6, 8, 15]]).report.notes[0], /8-15 not bonded/)
+  assert.ok(findBonds(t.frames[0], t.symbols, null).length)
+  const line = parseXyz('4\n\nC 0 0 0\nC 0 0 1.4\nC 0 0 2.8\nC 1 0 3.5\n')
+  const { csv, report } = measureAll(line, [[0, 1, 2, 3]])
+  assert.match(csv, /\n0,NaN\n/)
+  assert.equal(report.measurements[0].mean, null)
+  assert.match(report.notes[0], /undefined in 1 of 1/)
+})
+
+test('lists that could silently measure another atom are refused, with what to write instead', () => {
+  for (const s of ['4,,6', '4,6,', '', '4, 6', '4,-6', '4,0x6', '4,6.5']) assert.throws(() => parseAtoms(s, 22), /not a list of atoms/, s)
+  assert.throws(() => parseAtoms('4,30', 22), /from 0 to 21\.$/)
+  assert.throws(() => parseAtoms('4,22', 22), /1-based/)
+  assert.throws(() => parseAtoms('4,4', 22), /twice/)
+  assert.throws(() => parseAtoms('4', 22), /has 1 atom\./)
+})
+
+test('exit codes: 1 for wrong input, 2 for a wrong command, and nothing on stdout', () => {
+  const cases: [number, RegExp, string[]][] = [
+    [1, /from 0 to 21/, ['measure', ALA, '4,30']],
+    [1, /cannot be read yet/, ['info', 'run.xtc']],
+    [2, /at least one list/, ['measure', ALA]],
+    [2, /Unknown command "inspect"/, ['inspect', ALA]],
+    [2, /no option --name/, ['info', ALA, '--name', 'CA']],
+    [2, /after -o/, ['figure', ALA, 'examples/ramachandran.json']],
+  ]
+  for (const [code, why, a] of cases) { const r = run(...a); assert.equal(r.code, code, a.join(' ')); assert.match(r.err, why); assert.equal(r.out, '') }
+})
+
+test('the input is never overwritten', () => {
+  const p = join(tmp, 'in.xyz')
+  writeFileSync(p, '2\n\nC 0 0 0\nC 0 0 1\n')
+  assert.match(run('measure', p, '0,1', '-o', p).err, /is the input file/)
+  assert.equal(readFileSync(p, 'utf8'), '2\n\nC 0 0 0\nC 0 0 1\n')
+  const spec = join(tmp, 's.json'), svg = join(tmp, 'f.svg')
+  copyFileSync(join(root, 'examples/ramachandran.json'), spec)
+  assert.equal(run('figure', ALA, spec, '-o', spec).code, 1)
+  assert.equal(run('figure', ALA, spec, '-o', svg).code, 0)
+  assert.ok(existsSync(svg))
+})
