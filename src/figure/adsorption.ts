@@ -4,7 +4,17 @@ import { axes, esc, line, n2, RAMP, type Axis, type Box, type Plot, type Theme }
 type TimeAxis = Axis & { per: number }
 /** Tracked molecules leave out the first colour, which is that of the density. */
 export const trackColor = (th: Theme, i: number): string => th.series[1 + (i % 3)]
-export const subscript = (f: string): string => esc(f).replace(/(?<=[A-Za-z])\d+/g, d => `<tspan baseline-shift="sub" font-size="70%">${d}</tspan>`)
+/** Raises (up > 0) or lowers what stands between braces: "nm{−3}". Many fonts lack the small digits, and some renderers the baseline-shift property. */
+const shifted = (s: string, fs: number, up: number): string => {
+  let back = 0
+  return s.split(/[{}]/).map((t, i) => {
+    const dy = i % 2 ? -up * fs : back
+    back = i % 2 ? up * fs : 0
+    return t && (i % 2 ? `<tspan dy="${n2(dy)}" font-size="${n2(fs * 0.7)}">${esc(t)}</tspan>` : dy ? `<tspan dy="${n2(dy)}">${esc(t)}</tspan>` : esc(t))
+  }).join('')
+}
+const subscript = (f: string, fs: number): string => shifted(f.replace(/\d+/g, '{$&}'), fs, -0.2)
+const perVolume = (fs: number): string => shifted('nm{−3}', fs, 0.35)
 
 /** Top of the height axis: enough to see the layers and some of the space behind them. */
 export const heightRange = (a: Adsorption, q: Adsorbed): [number, number] => [0, Math.min(a.low + a.bins * DZ, Math.max(12, Math.ceil(q.cutoff * 2.5)))]
@@ -40,14 +50,16 @@ export function heightMap(b: Box, a: Adsorption, q: Adsorbed, ax: TimeAxis, fs: 
   for (let l = 0; l < levels; l++) g += `<rect x="${n2(kx)}" y="${n2(b.y + (levels - 1 - l) * kh)}" width="${n2(fs * 0.9)}" height="${n2(kh + 0.05)}" fill="${color(l)}"/>`
   const num = (x: number) => (x >= 1 ? String(x) : x >= 0.1 ? x.toFixed(2).replace(/0$/, '') : x.toPrecision(1))
   for (let l = 1; l < levels; l++) g += `<text x="${n2(kx + fs * 1.2)}" y="${n2(b.y + (levels - l) * kh + fs * 0.32)}" font-size="${n2(fs * 0.9)}" fill="${th.ink}">${num(2 ** (first + l))}</text>`
-  g += `<text x="${n2(kx)}" y="${n2(b.y + levels * kh + fs * 1.1)}" font-size="${n2(fs * 0.9)}" fill="${th.ink}">nm⁻³</text>`
+  g += `<text x="${n2(kx)}" y="${n2(b.y + levels * kh + fs * 1.1)}" font-size="${n2(fs * 0.9)}" fill="${th.ink}">${perVolume(fs * 0.9)}</text>`
   g += dash(`M${n2(b.x)} ${n2(p.y(q.cutoff))}h${n2(b.w)}`, th.ink, fs)
   const clip = `h${Math.round(b.x)}-${Math.round(b.y)}`, t = { ...p, x: (f: number) => p.x(f * ax.per) }
   g += `<clipPath id="${clip}"><rect x="${n2(b.x)}" y="${n2(b.y)}" width="${n2(b.w)}" height="${n2(b.h)}"/></clipPath><g clip-path="url(#${clip})">`
+  // Long runs cross the cutoff many times, so their lines are thinner and let the map show.
+  const thin = Math.max(0.55, Math.min(1, (b.w / fs) * 2 / a.frames))
   a.tracks.forEach((k, i) => {
     // Out of range counts as absent, and so does the jump through the middle of the gap.
     const h = k.height.map(x => (x > hi ? NaN : x))
-    g += line(t, h, th.surface, fs * 0.5) + line(t, h, trackColor(th, i), fs * 0.2)
+    g += line(t, h, th.surface, fs * 0.45 * thin) + line(t, h, trackColor(th, i), fs * 0.2 * thin)
   })
   g += '</g>'
   let x = b.x + fs * 0.6
@@ -70,13 +82,13 @@ export function coveragePlot(b: Box, a: Adsorption, q: Adsorbed, ax: TimeAxis, f
 export function densityPlot(b: Box, a: Adsorption, q: Adsorbed, fs: number, th: Theme): Plot {
   const [lo, hi] = heightRange(a, q), skip = Math.round((lo - a.low) / DZ), many = a.density.length > 1
   const ds = a.density.map(d => d.rho.subarray(skip, skip + Math.round((hi - lo) / DZ))), tops = ds.map(d => d.reduce((m, v) => Math.max(m, v), 0) || 1)
-  const p = axes(b, { lo, hi, title: 'Height (Å)' }, { lo: 0, hi: many ? 1.25 : tops[0] * 1.08, title: many ? 'Density / maximum' : 'Density (nm⁻³)' }, fs, th)
+  const p = axes(b, { lo, hi, title: 'Height (Å)' }, { lo: 0, hi: many ? 1.25 : tops[0] * 1.08, title: many ? 'Density / maximum' : `Density (${perVolume(fs)}<tspan dy="${n2(fs * 0.35)}">)</tspan>` }, fs, th)
   let g = '', x = b.x + b.w
   ds.forEach((d, i) => { g = line({ ...p, x: k => p.x(lo + (k + 0.5) * DZ) }, many ? d.map(v => v / tops[i]) : d, th.series[i], fs * 0.17) + g })
   g += dash(`M${n2(p.x(q.cutoff))} ${n2(b.y + (many ? fs * 1.4 : 0))}V${n2(b.y + b.h)}`, th.ink, fs)
   if (many) for (let i = ds.length - 1; i >= 0; i--) {
     x -= fs * (2 + a.density[i].formula.length * 0.62)
-    g += `<rect x="${n2(x)}" y="${n2(b.y)}" width="${n2(fs * 0.8)}" height="${n2(fs * 0.8)}" fill="${th.series[i]}"/><text x="${n2(x + fs * 1.1)}" y="${n2(b.y + fs * 0.75)}" font-size="${fs}" fill="${th.ink}">${subscript(a.density[i].formula)}</text>`
+    g += `<rect x="${n2(x)}" y="${n2(b.y)}" width="${n2(fs * 0.8)}" height="${n2(fs * 0.8)}" fill="${th.series[i]}"/><text x="${n2(x + fs * 1.1)}" y="${n2(b.y + fs * 0.75)}" font-size="${fs}" fill="${th.ink}">${subscript(a.density[i].formula, fs)}</text>`
   }
   else g += `<text x="${n2(p.x(q.cutoff) + fs * 0.5)}" y="${n2(b.y + fs)}" font-size="${fs}" fill="${th.ink}">${q.cutoff.toFixed(1)} Å</text>`
   return { ...p, svg: g + p.svg }

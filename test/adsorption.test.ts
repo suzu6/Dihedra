@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { adsorbed, adsorption, buildFigure, fromTrajectory, normalizeSpec, type AdsorptionOptions, type Cell, type Trajectory } from '../src/index.ts'
+import { readFileSync } from 'node:fs'
+import { adsorbed, adsorption, adsorptionOf, buildFigure, fromTrajectory, normalizeSpec, parseAny, type AdsorptionOptions, type Cell, type Trajectory } from '../src/index.ts'
 
 const close = (a: number, b: number, tol = 1e-3, what = '') => assert.ok(Math.abs(a - b) <= tol, `${what} ${a} is not ${b}`)
 const rad = (d: number) => (d * Math.PI) / 180
@@ -127,7 +128,7 @@ test('the figure draws all adsorption panels, finite, and says how the numbers w
   assert.deepEqual(s.figure.panels, ['structure', 'heights', 'coverage', 'profile', 'tilt'])
   assert.deepEqual(f.notes, [])
   assert.doesNotMatch(f.svg, /NaN|Infinity|undefined/)
-  for (const w of ['Height (Å)', 'Adsorbed', 'Density (nm⁻³)', 'Tilt of the long axis', 'C(50)']) assert.ok(f.svg.includes(w), w)
+  for (const w of ['Height (Å)', 'Adsorbed', 'Density (nm', 'Tilt of the long axis', 'C(50)']) assert.ok(f.svg.includes(w), w)
   assert.match(f.caption, /below 5\.0 Å .*chosen by hand.*2\.0 ± 0\.0 of 2 molecules.*frames from 2 ps/)
   assert.equal(buildFigure(t, normalizeSpec(JSON.parse(JSON.stringify(s)), t)).svg, f.svg)
 })
@@ -146,4 +147,14 @@ test('bad adsorption settings are refused', () => {
   bad({ start: 3 }, /start/)
   bad({ track: [0, 1, 2, 3] }, /at most 3/)
   bad({ axis: { from: [0], to: [] } }, /empty/)
+})
+
+test('the bundled MD: CO2 lies flat in a layer near 3.3 Å on graphene, and its count stays level after the uptake', () => {
+  const read = (f: string) => readFileSync(new URL(`../examples/${f}`, import.meta.url)), t = parseAny(read('co2-graphene.dtrj'))
+  const s = normalizeSpec(JSON.parse(String(read('adsorption.json'))), t), a = adsorptionOf(t, s.adsorption), q = adsorbed(a), rho = a.density[0].rho
+  assert.deepEqual([a.species, a.referenceAtoms, q.count[0]], ['CO2', [448, 448], 0])
+  close(a.low + (rho.indexOf(Math.max(...rho)) + 0.5) * 0.1, 3.3, 0.21)
+  assert.ok(q.tilt!.at(-1)! > 1.5 && q.tilt![6] < 1)
+  const mean = (from: number, to: number) => q.count.subarray(from, to).reduce((x, y) => x + y, 0) / (to - from)
+  close(mean(60, 180), mean(180, 301), 3)
 })

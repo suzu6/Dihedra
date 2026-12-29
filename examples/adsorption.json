@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "frame": 200,
+  "time": { "perFrame": 5, "unit": "ps" },
+  "adsorption": { "start": 60, "track": [896] },
+  "view": { "rotation": [1, 0, 0, 0, 0, 1, 0, -1, 0], "extent": 20 }
+}

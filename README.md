@@ -19,6 +19,8 @@ Open a slab with molecules on it, and the surface is found on its own: the atoms
 - the density at each height,
 - the tilt of the adsorbed molecules, relative to random orientations.
 
+`node cli/dihedra.ts figure examples/co2-graphene.dtrj examples/adsorption.json -o adsorption.svg` draws the bundled example.
+
 In the settings file this is one entry. `{}` is enough; these are all the choices:
 
 ```json
@@ -117,4 +119,6 @@ Two loops are compiled from C: finding bonds and unpacking XTC. The result is in
 
 ## Examples
 
-Both were computed for this repository with OpenMM and `examples/simulate.py`: alanine dipeptide at 300 K with Amber14, in implicit solvent (OBC2) and in TIP3P-FB water, one frame per ps. They are too short for converged free energies. The starting structure comes from [openmmtools](https://github.com/choderalab/openmmtools) (MIT).
+`co2-graphene` is 120 CO2 molecules on both faces of a flexible graphene bilayer at 300 K, 1.5 ns with one frame per 5 ps, computed for this repository with OpenMM and `examples/simulate_adsorption.py`, which names the force fields. All molecules start in the gas, so the first 100 ps or so are uptake. Temperature and amount were chosen to show exchange with the gas; nothing was compared with experiment.
+
+The other two were computed for this repository with OpenMM and `examples/simulate.py`: alanine dipeptide at 300 K with Amber14, in implicit solvent (OBC2) and in TIP3P-FB water, one frame per ps. They are too short for converged free energies. The starting structure comes from [openmmtools](https://github.com/choderalab/openmmtools) (MIT).

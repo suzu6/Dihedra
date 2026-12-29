@@ -23,6 +23,7 @@ const KIND = { distance: '距離', angle: '角度', dihedral: '二面角' }
 
 const SAMPLES: { id: string; name: string; file: string; spec: object }[] = [
   { id: 'ala2', name: 'アラニンジペプチド', file: 'examples/ala2.dtrj', spec: { time: { perFrame: 1, unit: 'ps' }, measurements: [{ label: 'φ', atoms: [4, 6, 8, 14] }, { label: 'ψ', atoms: [6, 8, 14, 16] }], view: { rotation: rot(-0.5, 0.35), extent: 5 } } },
+  { id: 'co2-graphene', name: 'グラフェンに吸着するCO2', file: 'examples/co2-graphene.dtrj', spec: { frame: 200, time: { perFrame: 5, unit: 'ps' }, adsorption: { start: 60, track: [896] }, view: { rotation: [1, 0, 0, 0, 0, 1, 0, -1, 0], extent: 20 } } },
   { id: 'ala2-water', name: 'アラニンジペプチド 水中', file: 'examples/ala2-water.dtrj', spec: { time: { perFrame: 1, unit: 'ps' }, measurements: [{ label: 'φ', atoms: [4, 6, 8, 14] }, { label: 'ψ', atoms: [6, 8, 14, 16] }], view: { rotation: rot(-0.5, 0.35), solvent: 'thin' }, figure: { panels: ['structure', 'timeseries', 'distribution', 'rdf'] } } },
 ]
 
