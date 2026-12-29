@@ -29,11 +29,13 @@ The view, the measurements and the layout are one JSON file, which the app shows
 node cli/dihedra.ts info examples/ala2-water.dtrj                      # atoms, frames, cell, molecules: JSON
 node cli/dihedra.ts atoms examples/ala2-water.dtrj --molecule 0        # names and bonded neighbours: CSV
 node cli/dihedra.ts measure examples/ala2.dtrj 4,6,8,14 5,17 -o a.csv  # values: CSV, and a report: JSON
-node cli/dihedra.ts figure examples/ala2.dtrj examples/ramachandran.json -o figure.svg
+node cli/dihedra.ts spec examples/ala2.dtrj 4,6,8,14 -o fig.json          # every setting of a figure, to edit: JSON
+node cli/dihedra.ts figure examples/ala2.dtrj examples/ramachandran.json -o figure.png
 ```
 
 - `info` and `atoms` find the indices, so nobody has to guess them.
 - `measure` with `-o` reports which atoms were measured, by name, whether they are bonded, and the mean and spread. Read it to catch a wrong index. Without `-o`, the CSV goes to stdout.
+- `figure` writes `.svg` or `.png`. `--dpi 150` is enough for an agent to look at its own figure; the default, 600, is for print. The PNG uses a font that comes with this repository, so it looks the same on every computer. An SVG shows up to 6,000 atoms and a PNG up to 200,000.
 - Every command reads its files, writes its result and keeps nothing, so the same input gives the same output.
 - Results go to stdout, warnings and errors to stderr. The exit code is 1 for wrong input and 2 for a wrong command.
 - Bonds and molecules are guessed from distances in the first frame.
@@ -58,3 +60,7 @@ Atom indices are 0-based, as in ASE.
 ## Examples
 
 Both were computed for this repository with OpenMM and `examples/simulate.py`: alanine dipeptide at 300 K with Amber14, in implicit solvent (OBC2) and in TIP3P-FB water, one frame per ps. They are too short for converged free energies. The starting structure comes from [openmmtools](https://github.com/choderalab/openmmtools) (MIT).
+
+## Third-party
+
+`fonts/` holds Liberation Sans, under the [SIL Open Font License](fonts/LICENSE). PNG files are rendered by [resvg](https://github.com/thx/resvg-js) (MPL-2.0), an optional dependency.

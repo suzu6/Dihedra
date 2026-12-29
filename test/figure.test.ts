@@ -90,3 +90,12 @@ test('labels stay inside the panel and apart, for φ and ψ of the example and f
     assert.ok(Math.abs(q[0][1] - q[1][1]) >= q[0][2] || Math.abs(q[0][0] - q[1][0]) >= q[0][2] * 4, JSON.stringify(q))
   }
 })
+
+test('axis titles stay inside the figure, also beside long tick labels', () => {
+  for (const width of [85, 178]) {
+    const f = buildFigure(ala, normalizeSpec({ measurements: [phi, { label: 'd', atoms: [5, 17] }], figure: { width } }, ala))
+    const xs = [...f.svg.matchAll(/rotate\(-90 ([\d.-]+)/g)].map(m => +m[1])
+    assert.ok(xs.length > 4 && Math.min(...xs) >= 7 * 0.95, String(xs))
+    assert.doesNotMatch(f.svg, /⁻/)
+  }
+})

@@ -15,5 +15,6 @@
     "dev": "node build.mjs --serve",
     "bench": "node bench/bench.ts"
   },
-  "devDependencies": { "@types/node": "^22.0.0", "esbuild": "^0.25.0", "typescript": "^5.9.0" }
+  "devDependencies": { "@types/node": "^22.0.0", "esbuild": "^0.25.0", "typescript": "^5.9.0" },
+  "optionalDependencies": { "@resvg/resvg-js": "^2.6.2" }
 }

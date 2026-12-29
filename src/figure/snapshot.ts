@@ -15,7 +15,7 @@ export const mix = (c: string, to: string, f: number): string => {
 }
 
 /** The 3D view as pure vector graphics, drawn back to front. Needs no GPU, so Node makes the same picture. */
-export function snapshot(sc: Scene, frame: number, v: View, ms: Measurement[], b: Box, fs: number, th: Theme): string {
+export function snapshot(sc: Scene, frame: number, v: View, ms: Measurement[], b: Box, fs: number, th: Theme, limit = SVG_LIMIT): string {
   const p = sc.t.frames[frame], R = v.rotation, c = v.center
   const k = Math.min(b.w, b.h) / 2 / v.extent
   const [cx, cy] = [b.x + b.w / 2, b.y + b.h / 2]
@@ -37,7 +37,7 @@ export function snapshot(sc: Scene, frame: number, v: View, ms: Measurement[], b
     if (!sc.visible(i, v)) continue
     const q = proj(p[3 * i], p[3 * i + 1], p[3 * i + 2]), r = sc.radius(i, v) * k
     if (!inside(q, r)) continue
-    if (++drawn > SVG_LIMIT) throw new Error(`The structure panel shows more than ${SVG_LIMIT} atoms. Zoom in or hide the water to keep the figure usable.`)
+    if (++drawn > limit) throw new Error(`The structure panel shows more than ${limit} atoms. Zoom in or hide the water to keep the figure usable.`)
     const col = fade(sc.colors[i], q[2])
     const id = grads.get(col) ?? grads.set(col, `g${col.slice(1)}`).get(col)!
     items.push([q[2], `<circle cx="${n2(q[0])}" cy="${n2(q[1])}" r="${n2(r)}" fill="${v.style === 'soft' ? `url(#${id})` : col}" stroke="${rim(q[2])}" stroke-width="${lw}"/>`])

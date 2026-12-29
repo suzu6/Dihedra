@@ -92,9 +92,49 @@ test('exit codes: 1 for wrong input, 2 for a wrong command, and nothing on stdou
     [2, /at least one list/, ['measure', ALA]],
     [2, /Unknown command "inspect"/, ['inspect', ALA]],
     [2, /no option --name/, ['info', ALA, '--name', 'CA']],
+    [2, /writes .svg or .png/, ['figure', ALA, 'examples/ramachandran.json', '-o', 'a.jpg']],
+    [2, /only for .png/, ['figure', ALA, 'examples/ramachandran.json', '-o', 'a.svg', '--dpi', '150']],
+    [2, /from 30 to 2400/, ['figure', ALA, 'examples/ramachandran.json', '-o', 'a.png', '--dpi', '9999']],
     [2, /after -o/, ['figure', ALA, 'examples/ramachandran.json']],
   ]
   for (const [code, why, a] of cases) { const r = run(...a); assert.equal(r.code, code, a.join(' ')); assert.match(r.err, why); assert.equal(r.out, '') }
+})
+
+test('spec prints every setting, and figure accepts it unchanged', () => {
+  const p = join(tmp, 'spec.json')
+  assert.equal(run('spec', ALA, '4,6,8,14', '-o', p).code, 0)
+  const s = JSON.parse(readFileSync(p, 'utf8'))
+  assert.deepEqual(s, JSON.parse(run('spec', ALA, '4,6,8,14').out))
+  assert.deepEqual([s.measurements[0].atoms, s.figure.width, s.view.style], [[4, 6, 8, 14], 178, 'soft'])
+  assert.equal(run('figure', ALA, p, '-o', join(tmp, 'spec.svg')).code, 0)
+})
+
+test('figure writes a PNG in printed size, the same every time, with only the bundled font', () => {
+  const spec = join(tmp, 'all.json'), out = join(tmp, 'all.png')
+  writeFileSync(spec, JSON.stringify({ measurements: [{ label: 'φ', atoms: [4, 6, 8, 14] }, { label: 'd', atoms: [5, 17] }], view: { solvent: 'hide' }, figure: { width: 85, panels: ['structure', 'timeseries', 'distribution', 'fes', 'rdf'] } }))
+  const r = JSON.parse(run('figure', WATER, spec, '-o', out, '--dpi', '150').out)
+  assert.deepEqual(r.notes, [])
+  const b = readFileSync(out)
+  assert.equal(b.toString('latin1', 1, 4), 'PNG')
+  assert.deepEqual([b.readUInt32BE(16), b.readUInt32BE(20)], r.pixels)
+  assert.equal(r.pixels[0], Math.round((85 / 25.4) * 150))
+  assert.deepEqual([b.toString('latin1', 37, 41), b.readUInt32BE(41)], ['pHYs', Math.round(150 / 0.0254)])
+  run('figure', WATER, spec, '-o', out, '--dpi', '150')
+  assert.ok(b.equals(readFileSync(out)))
+})
+
+test('characters outside the bundled font are reported', () => {
+  const spec = join(tmp, 'ja.json')
+  writeFileSync(spec, '{"measurements":[{"label":"角度","atoms":[4,6,8]}],"figure":{"panels":["distribution"]}}')
+  assert.match(JSON.parse(run('figure', ALA, spec, '-o', join(tmp, 'ja.png'), '--dpi', '72').out).notes[0], /not in the bundled font/)
+})
+
+test('an SVG refuses a crowded structure and names the way out, a PNG draws it', () => {
+  const p = join(tmp, 'big.xyz'), spec = join(tmp, 'big.json')
+  writeFileSync(p, `8000\n\n${Array.from({ length: 8000 }, (_, i) => `Cu ${(i % 20) * 2.5} ${(Math.floor(i / 20) % 20) * 2.5} ${Math.floor(i / 400) * 2.5}`).join('\n')}\n`)
+  writeFileSync(spec, '{"figure":{"panels":["structure"]}}')
+  assert.match(run('figure', p, spec, '-o', join(tmp, 'big.svg')).err, /A \.png may show 200000/)
+  assert.equal(run('figure', p, spec, '-o', join(tmp, 'big.png'), '--dpi', '72').code, 0)
 })
 
 test('the input is never overwritten', () => {
@@ -102,9 +142,9 @@ test('the input is never overwritten', () => {
   writeFileSync(p, '2\n\nC 0 0 0\nC 0 0 1\n')
   assert.match(run('measure', p, '0,1', '-o', p).err, /is the input file/)
   assert.equal(readFileSync(p, 'utf8'), '2\n\nC 0 0 0\nC 0 0 1\n')
-  const spec = join(tmp, 's.json'), svg = join(tmp, 'f.svg')
+  const spec = join(tmp, 's.svg'), svg = join(tmp, 'f.svg')
   copyFileSync(join(root, 'examples/ramachandran.json'), spec)
-  assert.equal(run('figure', ALA, spec, '-o', spec).code, 1)
+  assert.match(run('figure', ALA, spec, '-o', spec).err, /is the input file/)
   assert.equal(run('figure', ALA, spec, '-o', svg).code, 0)
   assert.ok(existsSync(svg))
 })
