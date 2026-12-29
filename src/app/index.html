@@ -12,7 +12,7 @@
 <header>
   <h1>Dihedra</h1>
   <label class="field">軌跡 <select id="sample"></select></label>
-  <label class="btn" id="open">ファイルを開く<input id="file" type="file" accept=".xyz,.extxyz,.pdb,.ent,.dtrj" hidden></label>
+  <label class="btn" id="open">ファイルを開く<input id="file" type="file" multiple hidden></label>
   <p id="info" aria-live="polite">読み込み中</p>
 </header>
 <main>
@@ -41,7 +41,7 @@
   <section id="side" aria-label="測定">
     <h2 class="bar">測定</h2>
     <div id="list"></div>
-    <div id="stripwrap"><h2 class="bar">時系列<small>クリックかドラッグでその時刻へ</small></h2><div id="strips"></div></div>
+    <div id="stripwrap"><h2 class="bar">時系列<small>クリックかドラッグでその時刻へ</small><small id="scan" role="status"></small></h2><div id="strips"></div></div>
     <div id="mapwrap"><h2 class="bar">自由エネルギー図<small>クリックでその形へ</small></h2><div id="mapbody"><div id="map"></div><p id="maphelp"></p></div></div>
   </section>
 </main>

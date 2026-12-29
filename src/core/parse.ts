@@ -42,6 +42,16 @@ export class XyzReader {
   private lastComment = ''
   private lastCell: Cell | null = null
   private tags = new Uint8Array()
+  /** Frames that were read before and are no longer in t.frames. Only for messages. */
+  private before = 0
+
+  /** Reads one whole frame for a caller that knows where it lies. The first call decides what the atoms are. */
+  one(b: Uint8Array, index: number): { pos: Float32Array; cell: Cell | null } {
+    this.before = index
+    this.t.frames = []; this.t.cells = []
+    if (this.frame(b, 0, true) < 0) throw new Error(`Frame ${index + 1} is cut short.`)
+    return { pos: this.t.frames.pop()!, cell: this.t.cells.pop()! }
+  }
 
   push(b: Uint8Array, last = false): number {
     let at = 0
@@ -58,7 +68,7 @@ export class XyzReader {
     if (s >= b.length) return -1
     let e = b.indexOf(NL, s)
     if (e < 0) return -1
-    const f = this.t.frames.length + 1
+    const f = this.before + this.t.frames.length + 1
     const head = utf8.decode(b.subarray(s, e)).trim()
     if (!/^\d+$/.test(head) || +head < 1) throw new Error(`Frame ${f} should start with an atom count, but starts with "${head.slice(0, 40)}".`)
     const n = +head
