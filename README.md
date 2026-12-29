@@ -26,10 +26,17 @@ npm run bench    # reading and analysis speed on this machine
 The view, the measurements and the layout are one JSON file, which the app shows and accepts. Node draws the same figure from it, without a GPU, so a script or an AI agent can edit a figure and reproduce it.
 
 ```sh
-node cli/dihedra.ts info examples/ala2.dtrj
-node cli/dihedra.ts measure examples/ala2.dtrj 4,6,8,14 6,8,14,16 > angles.csv
+node cli/dihedra.ts info examples/ala2-water.dtrj                      # atoms, frames, cell, molecules: JSON
+node cli/dihedra.ts atoms examples/ala2-water.dtrj --molecule 0        # names and bonded neighbours: CSV
+node cli/dihedra.ts measure examples/ala2.dtrj 4,6,8,14 5,17 -o a.csv  # values: CSV, and a report: JSON
 node cli/dihedra.ts figure examples/ala2.dtrj examples/ramachandran.json -o figure.svg
 ```
+
+- `info` and `atoms` find the indices, so nobody has to guess them.
+- `measure` with `-o` reports which atoms were measured, by name, whether they are bonded, and the mean and spread. Read it to catch a wrong index. Without `-o`, the CSV goes to stdout.
+- Every command reads its files, writes its result and keeps nothing, so the same input gives the same output.
+- Results go to stdout, warnings and errors to stderr. The exit code is 1 for wrong input and 2 for a wrong command.
+- Bonds and molecules are guessed from distances in the first frame.
 
 Atom indices are 0-based, as in ASE.
 
