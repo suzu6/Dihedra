@@ -1,6 +1,7 @@
 import type { Cell } from '../core/types.ts'
 import type { Frame } from '../core/source.ts'
 import { makeCell } from '../core/cell.ts'
+import { Arena, kernels } from '../core/kernels.ts'
 import { breather, Skimmer, view, type ByteSource, type Progress } from './bytes.ts'
 
 /*
@@ -68,7 +69,15 @@ export function decodeXtc(b: Uint8Array, index: number, upTo = Infinity): Frame 
   const min = [0, 1, 2].map(k => v.getInt32(60 + 4 * k)), size = [0, 1, 2].map(k => v.getInt32(72 + 4 * k) - min[k] + 1)
   const small = v.getInt32(84)
   if (size.some(s => !(s > 0)) || small < FIRST || small >= MAGIC.length || !(scale > 0)) throw damaged(index)
-  if (!unpack(b.subarray(at), pos, Math.min(n, upTo), min, size, small, scale)) throw damaged(index)
+  const k = kernels(), want = Math.min(n, upTo), data = b.subarray(at)
+  if (!k) { if (!unpack(data, pos, want, min, size, small, scale)) throw damaged(index); return { index, pos, cell, time } }
+  // The kernel reads 8 bytes at a time, so it needs spare ones at the end.
+  const a = new Arena(k), from = a.take(data.length + 16), out = a.take(12 * n), one = size.map(bitsOfOne)
+  const bits = size.some(s => s > 0xffffff) ? 0 : bitsOf(size), args = [a.i32(min), a.i32(size), bits, a.i32(one)] as const
+  new Uint8Array(k.memory.buffer, from, data.length + 16).fill(0, data.length).set(data)
+  if (!k.xtc(from, data.length, out, n, want, ...args, small, scale)) throw damaged(index)
+  // A run may end a few atoms after the last one that was asked for, but never beyond the frame.
+  pos.set(new Float32Array(k.memory.buffer, out, 3 * want))
   return { index, pos, cell, time }
 }
 
