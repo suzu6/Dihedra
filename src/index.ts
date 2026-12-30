@@ -12,3 +12,4 @@ export { atomTable, describe, measureAll, parseAtoms, topology } from './inspect
 export { normalizeSpec, type Spec } from './spec.ts'
 export { formatValue, labelText, placeLabels } from './figure/labels.ts'
 export { buildFigure, type Figure } from './figure/figure.ts'
+export { adsorption, adsorbed, adsorptionOf, AdsorptionAnalyzer, planAdsorption, NoSurface, ADSORPTION_DEFAULTS, type Adsorption, type Adsorbed, type AdsorptionOptions } from './core/adsorption.ts'

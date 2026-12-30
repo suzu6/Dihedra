@@ -14,8 +14,11 @@ export const mix = (c: string, to: string, f: number): string => {
   return '#' + a.map((v, i) => Math.round(v + (b[i] - v) * f).toString(16).padStart(2, '0')).join('')
 }
 
+/** Atoms to circle in a colour. */
+export type Mark = { atoms: number[]; color: string }
+
 /** The 3D view as pure vector graphics, drawn back to front. Needs no GPU, so Node makes the same picture. */
-export function snapshot(sc: Scene, frame: number, v: View, ms: Measurement[], b: Box, fs: number, th: Theme): string {
+export function snapshot(sc: Scene, frame: number, v: View, ms: Measurement[], b: Box, fs: number, th: Theme, marks: Mark[] = []): string {
   const p = sc.t.frames[frame], R = v.rotation, c = v.center
   const k = Math.min(b.w, b.h) / 2 / v.extent
   const [cx, cy] = [b.x + b.w / 2, b.y + b.h / 2]
@@ -58,6 +61,7 @@ export function snapshot(sc: Scene, frame: number, v: View, ms: Measurement[], b
   items.sort((x, y) => x[0] - y[0])
   const defs = v.style === 'soft' ? [...grads].map(([col, id]) => `<radialGradient id="${id}" cx=".36" cy=".32" r=".75"><stop offset="0" stop-color="${mix(col, '#ffffff', 0.75)}"/><stop offset=".35" stop-color="${col}"/><stop offset="1" stop-color="${mix(col, '#000000', 0.42)}"/></radialGradient>`).join('') : ''
   let over = ''
+  for (const m of marks) for (const i of m.atoms) { const q = proj(p[3 * i], p[3 * i + 1], p[3 * i + 2]); over += `<circle cx="${n2(q[0])}" cy="${n2(q[1])}" r="${n2(Math.max(fs * 0.3, sc.radius(i, v) * k) + fs * 0.12)}" fill="none" stroke="${m.color}" stroke-width="${n2(fs * 0.22)}"/>` }
   const labels = ms.map((m, j) => {
     const c3 = chain(p, m.atoms, minImage(sc.t.cells[frame])), q = c3.map(a => proj(a[0], a[1], a[2]))
     over += `<path d="M${q.map(a => `${n2(a[0])} ${n2(a[1])}`).join('L')}" fill="none" stroke="${th.series[j]}" stroke-width="${n2(fs * 0.22)}" stroke-dasharray="${n2(fs * 0.5)} ${n2(fs * 0.35)}" stroke-dashoffset="${n2(j * fs * 0.42)}" stroke-linecap="round"/>`

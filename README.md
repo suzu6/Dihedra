@@ -10,6 +10,33 @@ Click atoms in a molecular dynamics trajectory, and get the publication figure o
 4. Read the current value next to each measurement in 3D. `"values": false` in the view, or the 数値 box, leaves only the names.
 5. Export the structure, time series, distributions, free-energy map and g(r) as one SVG or 600 dpi PNG, at the printed width of a journal column.
 
+## Molecules on a surface
+
+Open a slab with molecules on it, and the surface is found on its own: the atoms bonded into an endless sheet or solid. The page then shows, and the figure can contain:
+
+- the height of the molecules above the surface against time, as a density map, with the path of up to three molecules that you clicked in 3D,
+- the number of adsorbed molecules against time,
+- the density at each height,
+- the tilt of the adsorbed molecules, relative to random orientations.
+
+`node cli/dihedra.ts figure examples/co2-graphene.dtrj examples/adsorption.json -o adsorption.svg` draws the bundled example.
+
+In the settings file this is one entry. `{}` is enough; these are all the choices:
+
+```json
+"adsorption": {
+  "surface": "auto",      // or {"elements": ["Ti", "O"]} or {"resnames": ["SLB"]}
+  "species": "CO2",       // default: the most common molecule that is not water
+  "sides": "both",        // each molecule from the nearer face; or "top", "bottom"
+  "cutoff": "auto",       // adsorbed below this height in Å
+  "axis": "auto",         // or "long", "normal", or {"from": [0], "to": [1, 2]} within the molecule
+  "start": 60,            // first frame of the averages, to leave out the uptake
+  "track": [896, 1019]    // any atom of up to three molecules
+}
+```
+
+(JSON has no comments; remove them.) The analysis keeps histograms and not frames: `adsorption(source, options)` in the library reads any frame source once, one frame at a time.
+
 ## Run
 
 Needs Node 22.18 or later.
@@ -72,6 +99,10 @@ Metal atoms that form a slab or a particle (13 or more bonded together) are draw
 - The free energy is −kT ln P of the raw histogram. No Jacobian is removed, and bins that were never visited stay white. It says nothing about convergence.
 - ± is the standard deviation over frames. Frames are correlated, so it is not an error bar.
 - g(r) stops at half the smallest cell width.
+- Height is the distance of a molecule's centre of mass from the mean plane of the outermost surface layer, along the surface normal, in the same frame. It follows a surface that drifts or vibrates, but not local bumps: the caption gives the spread of that layer, and a corrugated or stepped surface needs care.
+- What counts as adsorbed depends on the cutoff. The automatic one is where the density has fallen 90% of the way from the first peak to the valley behind it. The caption gives the cutoff, and the mean count for one 0.5 Å shorter and longer.
+- The tilt is measured from the outward normal and divided by its share for random orientations, sin θ. Without that, every molecule would seem to prefer lying flat.
+- The surface and the molecules are decided in the first frame. Reactions are not followed. Molecules bonded to a metal in that frame count as adsorbed; on any other surface they are taken for a part of it, until you name the surface by element.
 - XYZ files do not say how much time lies between frames. The axis counts frames until you enter the interval.
 
 ## Limits
@@ -88,4 +119,6 @@ Two loops are compiled from C: finding bonds and unpacking XTC. The result is in
 
 ## Examples
 
-Both were computed for this repository with OpenMM and `examples/simulate.py`: alanine dipeptide at 300 K with Amber14, in implicit solvent (OBC2) and in TIP3P-FB water, one frame per ps. They are too short for converged free energies. The starting structure comes from [openmmtools](https://github.com/choderalab/openmmtools) (MIT).
+`co2-graphene` is 120 CO2 molecules on both faces of a flexible graphene bilayer at 300 K, 1.5 ns with one frame per 5 ps, computed for this repository with OpenMM and `examples/simulate_adsorption.py`, which names the force fields. All molecules start in the gas, so the first 100 ps or so are uptake. Temperature and amount were chosen to show exchange with the gas; nothing was compared with experiment.
+
+The other two were computed for this repository with OpenMM and `examples/simulate.py`: alanine dipeptide at 300 K with Amber14, in implicit solvent (OBC2) and in TIP3P-FB water, one frame per ps. They are too short for converged free energies. The starting structure comes from [openmmtools](https://github.com/choderalab/openmmtools) (MIT).
