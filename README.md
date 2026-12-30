@@ -57,12 +57,16 @@ The view, the measurements and the layout are one JSON file, which the app shows
 node cli/dihedra.ts info examples/ala2-water.dtrj                      # atoms, frames, cell, molecules: JSON
 node cli/dihedra.ts atoms examples/ala2-water.dtrj --molecule 0        # names and bonded neighbours: CSV
 node cli/dihedra.ts measure examples/ala2.dtrj 4,6,8,14 5,17 -o a.csv  # values: CSV, and a report: JSON
-node cli/dihedra.ts figure examples/ala2.dtrj examples/ramachandran.json -o figure.svg
+node cli/dihedra.ts spec examples/ala2.dtrj 4,6,8,14 -o fig.json          # every setting of a figure, to edit: JSON
+node cli/dihedra.ts figure examples/ala2.dtrj examples/ramachandran.json -o figure.png
 ```
 
 - `info` and `atoms` find the indices, so nobody has to guess them.
 - `measure` with `-o` reports which atoms were measured, by name, whether they are bonded, and the mean and spread. Read it to catch a wrong index. Without `-o`, the CSV goes to stdout.
+- `figure` writes `.svg`, `.png` or `.gif`. A GIF shows the figure over time, and a line in the plots against time marks the frame: `-o a.gif --frames 0:100 --fps 5`. `--dpi 150` is enough for an agent to look at its own figure; the default, 600, is for print. The PNG uses a font that comes with this repository, so it looks the same on every computer. An SVG shows up to 6,000 atoms and a PNG up to 200,000.
 - Every command reads its files, writes its result and keeps nothing, so the same input gives the same output.
+- The command line reads every format in the table below, one frame at a time. XTC, TRR and DCD hold only coordinates, so add the file that names the atoms: `measure run.xtc 4,6,8,14 --top system.gro -o a.csv`. `--frames 1000:5000:10` measures a part.
+- Names from another file are checked: the number of atoms, the elements if the trajectory has them, and whether hydrogens have one bond. A system without hydrogens in the wrong order cannot be noticed, and the report says so.
 - Results go to stdout, warnings and errors to stderr. The exit code is 1 for wrong input and 2 for a wrong command.
 - Bonds and molecules are guessed from distances in the first frame.
 
@@ -112,8 +116,7 @@ Metal atoms that form a slab or a particle (13 or more bonded together) are draw
 - The number and order of atoms must stay the same in every frame.
 - NetCDF and HDF5 trajectories cannot be read, nor compressed or binary LAMMPS dumps.
 - Bonds come from distances, are found again in every frame, and are searched for up to 1.5 million atoms. Larger systems are drawn as spheres.
-- The structure panel of a figure takes at most 6,000 visible atoms.
-- The command line still reads only XYZ, PDB and DTRJ.
+- The structure panel of a figure takes at most 6,000 visible atoms, and 200,000 in a PNG or GIF from the command line.
 
 ## WebAssembly
 
@@ -124,3 +127,7 @@ Two loops are compiled from C: finding bonds and unpacking XTC. The result is in
 `co2-graphene` is 120 CO2 molecules on both faces of a flexible graphene bilayer at 300 K, 1.5 ns with one frame per 5 ps, computed for this repository with OpenMM and `examples/simulate_adsorption.py`, which names the force fields. All molecules start in the gas, so the first 100 ps or so are uptake. Temperature and amount were chosen to show exchange with the gas; nothing was compared with experiment.
 
 The other two were computed for this repository with OpenMM and `examples/simulate.py`: alanine dipeptide at 300 K with Amber14, in implicit solvent (OBC2) and in TIP3P-FB water, one frame per ps. They are too short for converged free energies. The starting structure comes from [openmmtools](https://github.com/choderalab/openmmtools) (MIT).
+
+## Third-party
+
+`fonts/` holds Liberation Sans, under the [SIL Open Font License](fonts/LICENSE). PNG files are rendered by [resvg](https://github.com/thx/resvg-js) (MPL-2.0), an optional dependency.

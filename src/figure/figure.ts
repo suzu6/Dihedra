@@ -10,10 +10,16 @@ import { snapshot, type Mark } from './snapshot.ts'
 import { adsorptionCaption, coveragePlot, densityPlot, heightMap, tiltPlot, trackColor } from './adsorption.ts'
 
 const MM = 72 / 25.4
-export type Precomputed = { scene?: Scene; series?: Float64Array[]; rdf?: Rdf; adsorption?: Adsorption | Error }
+/**
+ * atomLimit: atoms the structure panel may draw. The default keeps an SVG small enough to open and edit.
+ * cursor: mark the frame of the structure in the plots against time, for animations.
+ */
+export type Precomputed = { scene?: Scene; series?: Float64Array[]; rdf?: Rdf; adsorption?: Adsorption | Error; atomLimit?: number; cursor?: boolean }
 export type Figure = { svg: string; widthMm: number; heightMm: number; caption: string; notes: string[] }
 
 export const DIHEDRAL_BINS = 72
+/** A raised −1 and the closing bracket. The character ⁻ is missing from Arial-like fonts and would show as a box. */
+const inverse = (fs: number) => `<tspan dy="${n2(-fs * 0.35)}" font-size="${n2(fs * 0.7)}">−1</tspan><tspan dy="${n2(fs * 0.35)}">)</tspan>`
 const binsFor = (n: number) => Math.max(12, Math.min(80, Math.round(2 * Math.cbrt(n))))
 
 export function timeAxis(s: Spec, frames: number): Axis & { per: number } {
@@ -34,7 +40,7 @@ export function distribution(b: Box, s: Spec, ids: number[], vs: Float64Array[],
   const ds = ids.map(i => density(vs[i], r, bins, per))
   const top = Math.max(...ds.map(d => d.reduce((a, c) => Math.max(a, c), 0))) * (ids.length > 1 ? 1.22 : 1.08) || 1
   const name = ids.length > 1 ? { distance: 'Distance', angle: 'Angle', dihedral: 'Dihedral' }[kind] : esc(s.measurements[ids[0]].label)
-  const p = axes(b, { lo: r[0], hi: r[1], title: `${name} (${unitOf(kind)})`, degrees: per }, { lo: 0, hi: top, title: `Density (${kind === 'distance' ? 'Å' : 'deg'}⁻¹)` }, fs, th)
+  const p = axes(b, { lo: r[0], hi: r[1], title: `${name} (${unitOf(kind)})`, degrees: per }, { lo: 0, hi: top, title: `Density (${kind === 'distance' ? 'Å' : 'deg'}${inverse(fs)}` }, fs, th)
   const w = (r[1] - r[0]) / bins
   let g = ''
   ids.forEach((i, j) => {
@@ -96,7 +102,7 @@ export function buildFigure(t: Trajectory, s: Spec, pre: Precomputed = {}, th: T
   const gap = fs * 2.2, small: { h: number; draw: (b: Box) => string }[] = []
   const has = (k: PanelKind) => f.panels.includes(k)
   // Margins inside a panel slot: room for axis labels at the left and bottom, the letter at the top.
-  const inner = (b: Box): Box => ({ x: b.x + fs * 4.4, y: b.y + fs * 1.6, w: b.w - fs * 5.6, h: b.h - fs * 4.6 })
+  const inner = (b: Box): Box => ({ x: b.x + fs * 5, y: b.y + fs * 1.6, w: b.w - fs * 6.2, h: b.h - fs * 4.6 })
   let ads: Adsorption | null = null
   if (f.panels.some(p => ADSORPTION_PANELS.includes(p))) {
     if (!s.adsorption) notes.push('The adsorption panels need an "adsorption" entry in the settings.')
@@ -108,10 +114,11 @@ export function buildFigure(t: Trajectory, s: Spec, pre: Precomputed = {}, th: T
   const q = ads && adsorbed(ads, s.adsorption!.cutoff)
   const marks: Mark[] = ads ? ads.tracks.map((k, i) => ({ atoms: k.atoms, color: trackColor(th, i) })) : []
   if (has('structure')) small.push({ h: 1, draw: b => {
-    try { return snapshot(pre.scene ?? new Scene(t), s.frame, s.view, ms, { ...b, x: b.x + fs, w: b.w - fs, y: b.y + fs * 0.4, h: b.h - fs * 0.8 }, fs, th, marks) }
+    try { return snapshot(pre.scene ?? new Scene(t), s.frame, s.view, ms, { ...b, x: b.x + fs, w: b.w - fs, y: b.y + fs * 0.4, h: b.h - fs * 0.8 }, fs, th, marks, pre.atomLimit) }
     catch (e) { notes.push((e as Error).message); return `<text x="${n2(b.x + b.w / 2)}" y="${n2(b.y + b.h / 2)}" text-anchor="middle" font-size="${fs}" fill="${th.muted}">Too many atoms to draw</text>` }
   } })
-  if (has('structure')) caption.push(`Structure: frame ${s.frame}${s.time ? ` at ${+(s.frame * s.time.perFrame).toPrecision(8)} ${s.time.unit}` : ''}, counting from 0${ms.length && s.view.values ? '; the values next to it are of this frame' : ''}.`)
+  if (pre.cursor) caption.push('Animation: the structure and the line in the plots against time show the same frame.')
+  else if (has('structure')) caption.push(`Structure: frame ${s.frame}${s.time ? ` at ${+(s.frame * s.time.perFrame).toPrecision(8)} ${s.time.unit}` : ''}, counting from 0${ms.length && s.view.values ? '; the values next to it are of this frame' : ''}.`)
   if (has('fes')) {
     if (ms.length < 2) notes.push('The free-energy map needs two measurements.')
     else {
@@ -152,6 +159,7 @@ export function buildFigure(t: Trajectory, s: Spec, pre: Precomputed = {}, th: T
     items.forEach((it, k) => { const b = { x: k * (w + gap), y, w, h }; slots.push({ b, svg: it.draw(b) }) })
     y += h + gap * 0.7
   }
+  const cursor = (p: Plot) => (pre.cursor ? `<path d="M${n2(p.x(s.frame * (s.time?.perFrame ?? 1)))} ${n2(p.box.y)}v${n2(p.box.h)}" stroke="${th.ink}" stroke-width="${n2(fs * 0.15)}"/>` : '')
   const first = small.splice(0, small.length > per && small.length % per === 1 ? per - 1 : per)
   if (first.length) row(first)
   if (has('timeseries')) {
@@ -159,7 +167,10 @@ export function buildFigure(t: Trajectory, s: Spec, pre: Precomputed = {}, th: T
     else {
       const one = fs * (ms.length > 2 ? 6.5 : 8), g = fs * 1.7, h = ms.length * one + (ms.length - 1) * g + fs * 4.4
       let g2 = ''
-      ms.forEach((_, i) => { g2 += strip({ x: fs * 4.4, y: y + fs * 1.4 + i * (one + g), w: W - fs * 6, h: one }, s, i, vs[i], fs, th, i < ms.length - 1).svg })
+      ms.forEach((_, i) => {
+        const p = strip({ x: fs * 4.4, y: y + fs * 1.4 + i * (one + g), w: W - fs * 6, h: one }, s, i, vs[i], fs, th, i < ms.length - 1)
+        g2 += p.svg + cursor(p)
+      })
       slots.push({ b: { x: 0, y, w: W, h }, svg: g2 })
       y += h + gap * 0.7
     }
@@ -167,9 +178,9 @@ export function buildFigure(t: Trajectory, s: Spec, pre: Precomputed = {}, th: T
   if (ads && q) {
     // Both share the time axis, so they are drawn at the same width.
     const both = has('heights') && has('coverage'), ax = timeAxis(s, ads.frames), x = fs * 4.4, w = W - fs * 9.6
-    const wide = (h: number, foot: number, draw: (b: Box) => string) => { slots.push({ b: { x: 0, y, w: W, h }, svg: draw({ x, y: y + fs * 1.4, w, h: h - fs * (1.4 + foot) }) }); y += h + (foot > 2 ? gap * 0.7 : 0) }
-    if (has('heights')) wide(fs * (both ? 15.5 : 18.5), both ? 0.8 : 4, b => heightMap(b, ads, q, ax, fs, th, both).svg)
-    if (has('coverage')) wide(fs * 13, 4, b => coveragePlot(b, ads, q, ax, fs, th).svg)
+    const wide = (h: number, foot: number, draw: (b: Box) => Plot) => { const p = draw({ x, y: y + fs * 1.4, w, h: h - fs * (1.4 + foot) }); slots.push({ b: { x: 0, y, w: W, h }, svg: p.svg + cursor(p) }); y += h + (foot > 2 ? gap * 0.7 : 0) }
+    if (has('heights')) wide(fs * (both ? 15.5 : 18.5), both ? 0.8 : 4, b => heightMap(b, ads, q, ax, fs, th, both))
+    if (has('coverage')) wide(fs * 13, 4, b => coveragePlot(b, ads, q, ax, fs, th))
   }
   while (small.length) row(small.splice(0, small.length === per + 1 ? per - 1 : per))
   const H = Math.max(y - gap * 0.7, fs * 4)
