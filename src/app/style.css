@@ -72,3 +72,9 @@ details p{max-width:75ch;font-size:15px}code{overflow-wrap:anywhere;font-size:14
 #ads-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border-bottom:1px solid var(--rule)}#ads-pair>:first-child{border-right:1px solid var(--rule)}
 @media(max-width:600px){#ads-pair{grid-template-columns:minmax(0,1fr)}#ads-pair>:first-child{border-right:0}}
 #ads.offer{order:1;border-top:1px solid var(--rule)}#ads.offer #ads-note{color:var(--mute)}
+/* Only the molecule and its playback. The header stays until something is on screen, because it says what is loading or what failed. */
+.onlybtn{display:none}.only .onlybtn{display:block}
+.only #side,.only #paper,.only #more,.only.ready header,.only header>:not(#info),.only #hint,.only:not(.looking) #look{display:none}
+.only main{grid-template-columns:minmax(0,1fr);min-height:0;height:100vh;height:100dvh;border:0}.only:not(.ready) main{height:calc(100dvh - 45px)}
+.only #stage{border:0;min-height:0}.only #view{flex:1 1 0;height:auto;min-height:0}
+.only #lookopen[aria-expanded=true]{background:var(--ink);color:var(--bg)}

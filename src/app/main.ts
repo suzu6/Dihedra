@@ -34,6 +34,8 @@ let playing = false
 /** When the last frame was shown while playing, or 0 to start counting at the next tick. */
 let shownAt = 0
 let sampleId = ''
+/** Shows only the molecule and its playback. The plots and the figure are not drawn meanwhile. */
+let only = false
 let renderer: Renderer
 let ads: AdsorptionView
 let figure: Figure | null = null
@@ -170,6 +172,7 @@ function drawList(): void {
   if (!spec.measurements.length) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = '測定はまだありません。3Dの原子を2個選ぶと距離、3個で角度、4個で二面角を追跡できます。'; list.append(p) }
 }
 function drawPlots(): void {
+  if (only) { plots = []; map = null; cursor(); return }
   const box = $('strips'), W = box.clientWidth, fs = 13, ms = spec.measurements, one = ms.length > 2 ? 82 : 108, gap = 24
   plots = ms.map((m, i) => strip({ x: 58, y: 8 + i * (one + gap), w: W - 76, h: one }, spec, i, ser(m.atoms), fs, SCREEN, i < ms.length - 1))
   const H = ms.length ? ms.length * (one + gap) + 36 : 0
@@ -260,6 +263,7 @@ function changed(): void { if (!movie) return; clearTimeout(timer); timer = wind
 const rdfKey = () => `${spec.figure.rdf.pair}|${spec.figure.rdf.rmax}`
 let job = 0
 async function drawFigure(): Promise<void> {
+  if (only) return
   const mine = ++job
   if (document.activeElement !== $('spec')) $<HTMLTextAreaElement>('spec').value = JSON.stringify(spec, (_, v) => (typeof v === 'number' ? +v.toFixed(5) : v), 1).replace(/\[\s+([^[\]{}]*?)\s+\]/g, (_, s) => `[${s.replace(/\s+/g, ' ')}]`)
   let pre: Rdf | undefined
@@ -352,6 +356,9 @@ function setupControls(): void {
   }
   $('trackheight').onclick = () => { const a = picked[picked.length - 1]; picked = []; ads.toggle(a); showPick(); redraw(); changed() }
   $('clear').onclick = () => { picked = []; showPick(); redraw() }
+  $('only').onclick = () => { setOnly(true); address() }
+  $('full').onclick = () => { setOnly(false); address() }
+  $('lookopen').onclick = () => $('lookopen').setAttribute('aria-expanded', String(document.body.classList.toggle('looking')))
   $('fit').onclick = () => { Object.assign(spec.view, fit(t, i => scene.visible(i, spec.view) && !(scene.water[i] && spec.view.solvent === 'thin'), spec.frame)); redraw(); changed() }
   addEventListener('keydown', e => {
     if (/^(INPUT|TEXTAREA|SELECT|BUTTON|SUMMARY)$/.test((e.target as Element).tagName)) return
@@ -361,7 +368,7 @@ function setupControls(): void {
   input('file').addEventListener('change', () => { const f = [...(input('file').files ?? [])]; if (f.length) void openFiles(f); input('file').value = '' })
   for (const n of ['dragover', 'dragleave', 'drop'] as const) addEventListener(n, e => { e.preventDefault(); $('view').classList.toggle('drop', n === 'dragover'); if (n === 'drop' && e.dataTransfer?.files.length) void openFiles([...e.dataTransfer.files]) })
   input('sample').append(...SAMPLES.map(s => new Option(`例: ${s.name}`, s.id)))
-  input('sample').addEventListener('change', () => void openSample(input('sample').value))
+  input('sample').addEventListener('change', () => void openSample(input('sample').value).then(address))
   const say = (s: string) => { $('msg').textContent = s }
   $('svgout').onclick = async () => { if (figure) say(await save('dihedra-figure.svg', new Blob([figure.svg], { type: 'image/svg+xml' }))) }
   $('pngout').onclick = async () => { if (figure) try { say(await save('dihedra-figure.png', await toPng(figure.svg, figure.widthMm, figure.heightMm, 600))) } catch (e) { say((e as Error).message) } }
@@ -372,6 +379,27 @@ function setupControls(): void {
     void setSpec(() => JSON.parse($<HTMLTextAreaElement>('spec').value)).then(() => { $('specmsg').textContent = '反映しました。' }, e => { $('specmsg').textContent = `反映できません: ${(e as Error).message}` })
   }
   $('bench').onclick = () => void bench()
+}
+
+// ---- Only the molecule
+
+function setOnly(on: boolean): void {
+  if (on === only) return
+  only = on
+  document.body.classList.toggle('only', on)
+  scrollTo(0, 0)
+  redraw()
+  if (!on && t) { drawPlots(); ads.draw(); changed() }
+}
+/** The address names an example, "3d" for only the molecule, or both: #co2-graphene-3d. */
+function fromAddress(): { id: string; only: boolean } {
+  const h = location.hash.slice(1)
+  return { id: h.replace(/-?3d$/, ''), only: /(^|-)3d$/.test(h) }
+}
+/** Keeps the address in step, so that it can be shared. Not inside a host page, whose address is not that of this file. */
+function address(): void {
+  if (window.claude || !sampleId) return
+  history.replaceState(null, '', `#${sampleId}${only ? '-3d' : ''}`)
 }
 
 // ---- Loading
@@ -403,6 +431,7 @@ async function open(files: { name: string; blob: Blob }[], specs: object[], labe
   renderer.depth = fit(t).extent * 2 + 20
   $('info').textContent = `${label ? label + '、' : ''}${t.n.toLocaleString()} 原子、${movie.length.toLocaleString()} コマ` + (t.warnings.length ? `。注意: ${t.warnings.map(w => (WARN[w] ?? w).replace(/[。.]$/, '')).join('。')}` : '')
   ads.open(raw)
+  document.body.classList.add('ready')
   syncControls(); measurementsChanged()
   void drawFigure()
   return true
@@ -506,9 +535,10 @@ try {
   setupView(); setupPlots(); setupControls(); prepareSave(); loop()
   let width = 0
   new ResizeObserver(() => { redraw(); const w = $('side').clientWidth; if (t && w !== width) { width = w; drawPlots(); ads.draw() } }).observe($('view'))
-  const start = (d?: { sampleId?: string; spec?: object }) => void openSample(d?.sampleId || location.hash.slice(1) || 'ala2', d?.spec)
+  const start = (d?: { sampleId?: string; spec?: object; only?: boolean }) => { const a = fromAddress(); setOnly(d?.only ?? a.only); void openSample(d?.sampleId || a.id || 'ala2', d?.spec) }
+  addEventListener('hashchange', () => { const a = fromAddress(); setOnly(a.only); if (a.id && a.id !== sampleId) void openSample(a.id) })
   const hot = window.claude?.hot
-  hot?.snapshot(() => (sampleId ? { sampleId, spec } : {}))
+  hot?.snapshot(() => (sampleId ? { sampleId, spec, only } : { only }))
   if (hot?.ready) hot.ready(start); else start(hot?.data)
   // For scripts and AI agents: read the state, change it with the same checks as the JSON box, and run the speed test.
   Object.assign(window, { dihedra: { get spec() { return spec }, set spec(s: unknown) { void setSpec(() => s) }, setSpec: (s: unknown) => setSpec(() => s), get movie() { return movie }, openFiles, get figure() { return figure }, bench } })
