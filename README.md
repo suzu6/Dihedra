@@ -44,7 +44,7 @@ Needs Node 22.18 or later.
 
 ```sh
 npm ci
-npm run dev      # http://127.0.0.1:5178
+npm run dev      # http://127.0.0.1:5178, a page of live examples; the viewer is at /viewer.html
 npm test
 npm run bench    # reading and analysis speed on this machine
 ```
@@ -71,6 +71,8 @@ node cli/dihedra.ts figure examples/ala2.dtrj examples/ramachandran.json -o figu
 - Bonds and molecules are guessed from distances in the first frame.
 
 Atom indices are 0-based, as in ASE.
+
+The same from code is [`examples/figure.ts`](examples/figure.ts): `node examples/figure.ts` writes `figure.svg`.
 
 ## Files
 

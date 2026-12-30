@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dihedra サンプル</title>
+<meta name="claude:search" content="Sample page of Dihedra, an open-source viewer for molecular dynamics trajectories. Click atoms in live 3D examples to plot distances, angles and dihedrals over time, edit the publication figure as JSON, follow CO2 on graphene, and test how many atoms the device can animate. White page with yellow bands and square panels. Similar to a three.js examples page or a Ramachandran plot tool.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header>
+  <b>Dihedra</b>
+  <nav aria-label="ページ内"><a href="#track">追跡</a><a href="#figure">論文図</a><a href="#surface">吸着</a><a href="#large">大きなMD</a><a href="#code">コード</a><a href="#start">始め方</a></nav>
+  <a class="go" href="viewer.html">ビューアを開く</a>
+</header>
+
+<section class="lead" id="track">
+  <h1>原子をクリックすると、論文の図になる</h1>
+  <p>Dihedraは、分子動力学(MD)の軌跡をブラウザで再生し、距離・角度・二面角や表面への吸着を論文用の図にする、オープンソースのビューアです。下の分子はそのまま触れます。</p>
+</section>
+<div class="grid two" id="demo">
+  <div class="pane">
+    <div id="ala"></div>
+    <div class="pick" id="pick"><span id="picktext" aria-live="polite">原子を2個選ぶと距離、3個で角度、4個で二面角です。</span><button id="add" class="main" hidden>追跡する</button><button id="clear" hidden>選択を解除</button></div>
+    <div class="row" id="presets"><button data-p="rama">φ と ψ</button><button data-p="hbond">水素結合 O…H</button><button data-p="angle">角度 N–Cα–C</button></div>
+  </div>
+  <div class="pane">
+    <h2 class="bar">時間変化 <small>押すとその時刻へ</small></h2>
+    <div id="legend"></div>
+    <div id="strips"></div>
+    <div id="mapbox"><h2 class="bar" id="mapname"></h2><div id="map"></div></div>
+  </div>
+</div>
+<p class="note">アラニンジペプチド、300 K、陰溶媒、1.7 ns(OpenMMで計算)。自由エネルギーが収束する長さではありません。<a href="viewer.html#ala2">この例をビューアで開く</a></p>
+
+<section class="lead" id="figure">
+  <h2>上で選んだ測定が、そのまま図になる</h2>
+  <p>図の設定は1つのJSONです。同じJSONなら、ブラウザでもコマンドラインでも同じ図になります。書き換えるとすぐ反映されます。</p>
+</section>
+<div class="grid fig">
+  <div class="pane">
+    <h3 class="bar">見た目を変える</h3>
+    <div class="row" id="looks"><button data-l="w85">1段幅 85 mm</button><button data-l="w178">2段幅 178 mm</button><button data-l="flat">輪郭線</button><button data-l="soft">立体</button><button data-l="kcal">kcal/mol</button><button data-l="kj">kJ/mol</button></div>
+    <h3 class="bar"><label for="spec">図の設定 (JSON)</label></h3>
+    <textarea id="spec" spellcheck="false"></textarea>
+    <p id="specmsg" role="status"></p>
+    <div class="row"><button id="svgout" class="main">SVGを保存</button><button id="pngout">PNG 600 dpi</button><button id="svgcopy">SVGをコピー</button></div>
+    <p id="msg" role="status"></p>
+  </div>
+  <div class="pane paper"><div id="fig"></div><p id="caption"></p></div>
+</div>
+
+<section class="lead" id="surface">
+  <h2>表面への吸着は、開くだけで4つの図になる</h2>
+  <p>表面は自動で見つけます。CO<sub>2</sub>を押すと、その分子の高さを線で追います(3個まで)。</p>
+</section>
+<div class="grid two">
+  <div class="pane"><div id="co2"></div><p class="fact"><b id="adsnow">–</b><span id="adshelp"></span></p></div>
+  <div class="pane paper"><h3 class="bar">高さの分布と吸着数 <small>押すとその時刻へ</small></h3><div id="heights"></div>
+    <div class="grid half"><div><h3 class="bar">高さごとの密度</h3><div id="density"></div></div><div><h3 class="bar">傾き</h3><div id="tilt"></div></div></div></div>
+</div>
+<p class="note">二層グラフェンの両面にCO<sub>2</sub> 120分子、300 K、1.5 ns(OpenMMで計算)。実験との比較はしていません。段差のある面では、高さの代わりに最も近い表面原子までの距離で測ります。<a href="viewer.html#co2-graphene">この例をビューアで開く</a></p>
+
+<section class="lead" id="large">
+  <h2>100万原子を、ブラウザで動かす</h2>
+  <p>白金表面の上の水です。原子数を選んで、お使いの端末で試せます。スマートフォンでは小さい方からどうぞ。</p>
+</section>
+<div class="grid two">
+  <div class="pane"><div class="row" id="sizes"></div><div id="big"></div></div>
+  <div class="pane">
+    <h3 class="bar">この端末</h3>
+    <p class="fact"><b id="rate">–</b><span id="ratehelp">原子数を選ぶと測ります。</span></p>
+    <h3 class="bar">Mac (M5) での実測</h3>
+    <div class="bars" id="mac"></div>
+    <p class="help">ビューア本体で、合成した白金表面と水(DCD形式)を60コマ/秒の設定で再生。全コマがメモリに載る短い軌跡で、測定は各1回。結合は毎コマ探しています。長い軌跡を読み続ける場合の速度は測っていません。</p>
+    <p class="help">左の実演は、同じ描画部品で合成した8コマを繰り返します。結合は最初に1度だけ探すので、右の実測とは条件が違います。</p>
+  </div>
+</div>
+
+<section class="lead" id="code">
+  <h2>コマンドでもコードでも、同じ図を作れる</h2>
+  <p>どのコマンドもファイルを読んで結果を書くだけなので、スクリプトやAIエージェントからも使えます。原子番号は0から数えます。</p>
+</section>
+<div class="grid two">
+  <div class="pane">
+    <h3 class="bar">原子の番号を調べる</h3>
+    <pre data-run>node cli/dihedra.ts atoms examples/ala2.dtrj --resname ALA</pre>
+    <pre class="out">index,element,name,resname,molecule,bonded
+6,N,N,ALA,0,4 7 8
+7,H,H,ALA,0,6
+8,C,CA,ALA,0,6 9 10 14</pre>
+    <h3 class="bar">測ってCSVにする</h3>
+    <pre data-run>node cli/dihedra.ts measure examples/ala2.dtrj 4,6,8,14 5,17</pre>
+    <pre class="out">frame,dihedral_4-6-8-14_deg,distance_5-17_angstrom
+0,-99.6501,2.4253
+1,-63.6771,3.1563
+2,-113.7855,4.2924</pre>
+    <h3 class="bar">図にする (.svg / .png / .gif)</h3>
+    <pre data-run>node cli/dihedra.ts figure examples/ala2.dtrj examples/ramachandran.json -o figure.gif --frames 0:300:6 --fps 8 --dpi 110</pre>
+    <img id="gif" src="ramachandran.gif" loading="lazy" alt="上のコマンドが作ったGIF。分子の構造、自由エネルギー図、分布と、時系列の上を動く時刻の線">
+  </div>
+  <div class="pane">
+    <h3 class="bar">ライブラリとして使う <small>examples/figure.ts</small></h3>
+    <pre id="example">import { writeFile } from 'node:fs/promises'
+import { buildFigure, normalizeSpec, toTrajectory } from 'dihedra'
+import { openFile } from 'dihedra/node'
+
+const source = await openFile('examples/ala2.dtrj')
+const trajectory = await toTrajectory(source)
+await source.close?.()
+
+const spec = normalizeSpec({
+  time: { perFrame: 1, unit: 'ps' },
+  measurements: [
+    { label: 'φ', atoms: [4, 6, 8, 14] },
+    { label: 'ψ', atoms: [6, 8, 14, 16] },
+  ],
+}, trajectory)
+const { svg, caption } = buildFigure(trajectory, spec)
+await writeFile('figure.svg', svg)
+console.log(caption)</pre>
+    <h3 class="bar">メモリより大きな軌跡を1コマずつ読む</h3>
+    <pre>import { frames } from 'dihedra'
+import { openFile } from 'dihedra/node'
+
+const source = await openFile('run.xtc', 'system.gro')
+for await (const { index, pos, cell } of frames(source, { step: 10 })) {
+  // メモリにあるのは、この1コマだけ
+}</pre>
+    <h3 class="bar">読める形式</h3>
+    <dl>
+      <dt>原子名のファイルも必要</dt><dd>XTC、TRR、DCD。GRO、PDB、PSF、XYZ、LAMMPS dataのどれかと一緒に開きます。</dd>
+      <dt>1つで開ける</dt><dd>XYZ(拡張XYZも)、GRO、PDB、XDATCAR、POSCAR、CONTCAR、LAMMPS dump。元素の列がないdumpにはLAMMPS dataも必要です。</dd>
+      <dt>まだ読めない</dt><dd>NetCDF、HDF5、途中で原子数が変わる軌跡。</dd>
+    </dl>
+  </div>
+</div>
+
+<section class="lead" id="start">
+  <h2>自分の軌跡で試す</h2>
+  <p>ビューアにファイルをドロップするだけです。ファイルは端末の中で処理し、どこにも送りません。</p>
+  <a class="go" href="viewer.html">ビューアを開く</a>
+</section>
+<div class="grid two">
+  <div class="pane"><h3 class="bar">手元で動かす <small>Node 22.18以上</small></h3>
+    <pre>git clone https://github.com/suzu6/Dihedra
+cd Dihedra
+npm ci
+npm run dev</pre></div>
+  <div class="pane"><h3 class="bar">いまの状態</h3><p class="help">開発中の試作です。名前、設定の形式、APIは変わることがあります。npmではまだ公開していません。数値の定義と制限は<a href="https://github.com/suzu6/Dihedra#what-the-numbers-mean">README</a>にあります。</p></div>
+</div>
+<footer><span>Dihedra、MITライセンス</span><a href="https://github.com/suzu6/Dihedra">GitHub</a></footer>
+<script type="module" src="site.js"></script>
+</body>
+</html>

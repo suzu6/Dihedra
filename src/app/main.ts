@@ -6,9 +6,10 @@ import { summary } from '../core/stats.ts'
 import { fit, MAX_MEASUREMENTS, normalizeSpec, type PanelKind, type Spec } from '../spec.ts'
 import { Scene } from '../figure/scene.ts'
 import { buildFigure, energyMap, strip, type Figure } from '../figure/figure.ts'
-import { anchor, formatValue, labelText, placeLabels } from '../figure/labels.ts'
+import { formatValue } from '../figure/labels.ts'
 import { esc, n2, PAPER, type Plot, type Theme } from '../figure/svg.ts'
 import { Renderer } from './renderer.ts'
+import { overlaySvg, pickAt, rot, scaleOf } from './view.ts'
 import { Movie } from './movie.ts'
 import { Remote, type Job } from './remote.ts'
 import { AdsorptionView, adsorptionMessage } from './adsorption.ts'
@@ -83,58 +84,12 @@ function scanned(): void {
 const name = (i: number) => (t.names?.[i] ?? t.symbols[i]) + `(${i})`
 const fmt = (v: number, atoms: number[]) => formatValue(v, kindOf({ label: '', atoms })) || '–'
 
-function rot(yaw: number, pitch: number, r = [1, 0, 0, 0, 1, 0, 0, 0, 1]): number[] {
-  const [c, s, C, S] = [Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch)]
-  const m = [c, 0, s, S * s, C, -S * c, -C * s, S, C * c]
-  const o = [0, 1, 2].flatMap(i => [0, 1, 2].map(j => m[3 * i] * r[j] + m[3 * i + 1] * r[3 + j] + m[3 * i + 2] * r[6 + j]))
-  // Re-orthonormalise, or rounding slowly shears the view.
-  const n = (a: number[]) => { const l = Math.hypot(...a); return a.map(x => x / l) }
-  const x = n(o.slice(0, 3)), d = o[3] * x[0] + o[4] * x[1] + o[5] * x[2]
-  const y = n([o[3] - d * x[0], o[4] - d * x[1], o[5] - d * x[2]])
-  return [...x, ...y, x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]]
-}
-
 // ---- 3D view
 
 let dirty = true
 const redraw = () => { dirty = true }
-const project = (p: number[]): [number, number, number] => {
-  const c = renderer.canvas, k = Math.min(c.clientWidth, c.clientHeight) / 2 / spec.view.extent, R = spec.view.rotation, q = spec.view.center
-  const d = [p[0] - q[0], p[1] - q[1], p[2] - q[2]]
-  return [c.clientWidth / 2 + k * (R[0] * d[0] + R[1] * d[1] + R[2] * d[2]), c.clientHeight / 2 - k * (R[3] * d[0] + R[4] * d[1] + R[5] * d[2]), R[6] * d[0] + R[7] * d[1] + R[8] * d[2]]
-}
 function overlay(): void {
-  const p = t.frames[spec.frame], mi = minImage(t.cells[spec.frame]), dark = spec.view.background === 'dark'
-  const k = Math.min(renderer.canvas.clientWidth, renderer.canvas.clientHeight) / 2 / spec.view.extent
-  const halo = dark ? '#12161c' : '#ffffff', ink = dark ? '#ffffff' : '#101418'
-  const text = (x: number, y: number, s: string, size = 15) => `<text x="${n2(x)}" y="${n2(y)}" text-anchor="middle" font-size="${n2(size)}" font-weight="700" fill="${ink}" stroke="${halo}" stroke-width="5" stroke-linejoin="round" paint-order="stroke">${esc(s)}</text>`
-  let s = ''
-  for (const m of ads.marks()) for (const i of Array.from(m.atoms)) { const q = project([p[3 * i], p[3 * i + 1], p[3 * i + 2]]); s += `<circle cx="${n2(q[0])}" cy="${n2(q[1])}" r="${n2(scene.radius(i, spec.view) * k + 4)}" fill="none" stroke="${m.color}" stroke-width="3"/>` }
-  const labels: { at: [number, number]; text: string }[] = []
-  const one = (atoms: number[], color: string, label: string, off: number) => {
-    const q = chain(p, atoms, mi).map(project)
-    s += `<path d="M${q.map(a => `${n2(a[0])} ${n2(a[1])}`).join('L')}" fill="none" stroke="${color}" stroke-width="4" stroke-linecap="round" stroke-dasharray="9 7" stroke-dashoffset="${off * 8}"/>`
-    labels.push({ at: anchor(q), text: labelText({ label, atoms }, nowOf(atoms), spec.view.values) })
-  }
-  spec.measurements.forEach((m, i) => one(m.atoms, `var(--s${i})`, m.label, i))
-  if (picked.length > 1) one(picked, ink, '', 0)
-  picked.forEach((a, i) => {
-    const q = project([p[3 * a], p[3 * a + 1], p[3 * a + 2]]), r = scene.radius(a, spec.view) * k
-    s += `<circle cx="${n2(q[0])}" cy="${n2(q[1])}" r="${n2(r + 4)}" fill="none" stroke="${ink}" stroke-width="3"/>` + text(q[0], q[1] + 5, String(i + 1))
-  })
-  const { clientWidth: w, clientHeight: h } = renderer.canvas
-  placeLabels(labels, { x: 6, y: 6, w: w - 12, h: h - 12 }, 15).forEach((l, i) => { if (l) s += text(l.x, l.y, labels[i].text, l.size) })
-  $('over').innerHTML = s
-}
-function pickAt(x: number, y: number): number {
-  const p = t.frames[spec.frame], c = renderer.canvas, k = Math.min(c.clientWidth, c.clientHeight) / 2 / spec.view.extent
-  let best = -1, front = -Infinity, near = -1, nd = 12
-  for (let i = 0; i < t.n; i++) {
-    if (!scene.visible(i, spec.view)) continue
-    const q = project([p[3 * i], p[3 * i + 1], p[3 * i + 2]]), d = Math.hypot(q[0] - x, q[1] - y), r = scene.radius(i, spec.view) * k
-    if (d <= r) { const z = q[2] + Math.sqrt(r * r - d * d) / k; if (z > front) { front = z; best = i } } else if (d - r < nd) { nd = d - r; near = i }
-  }
-  return best >= 0 ? best : near
+  $('over').innerHTML = overlaySvg(renderer.canvas, scene, spec.frame, spec.view, spec.measurements, picked, ads.marks())
 }
 function showPick(): void {
   $('pick').hidden = !picked.length
@@ -172,7 +127,7 @@ function setupView(): void {
     const had = ptr.delete(e.pointerId)
     if (had && !ptr.size) {
       if (moved <= 4 && !multi && e.type === 'pointerup' && e.button === 0) {
-        const i = pickAt(e.offsetX, e.offsetY)
+        const i = pickAt(c, scene, spec.frame, spec.view, e.offsetX, e.offsetY)
         if (i >= 0) { picked = picked.includes(i) ? picked.filter(a => a !== i) : [...picked, i].slice(-4); showPick(); redraw() }
       } else changed()
     }
@@ -185,7 +140,7 @@ function setupView(): void {
     if (r) { spec.view.rotation = rot(r[0], r[1], spec.view.rotation); e.preventDefault(); redraw(); changed() }
   })
   const pan = (dx: number, dy: number) => {
-    const v = spec.view, k = Math.min(c.clientWidth, c.clientHeight) / 2 / v.extent
+    const v = spec.view, k = scaleOf(c, v)
     v.center = v.center.map((q, i) => q - (dx / k) * v.rotation[i] + (dy / k) * v.rotation[3 + i])
   }
   const zoom = (x: number) => Math.max(0.5, Math.min(1e5, x))
@@ -551,7 +506,7 @@ try {
   setupView(); setupPlots(); setupControls(); prepareSave(); loop()
   let width = 0
   new ResizeObserver(() => { redraw(); const w = $('side').clientWidth; if (t && w !== width) { width = w; drawPlots(); ads.draw() } }).observe($('view'))
-  const start = (d?: { sampleId?: string; spec?: object }) => void openSample(d?.sampleId || 'ala2', d?.spec)
+  const start = (d?: { sampleId?: string; spec?: object }) => void openSample(d?.sampleId || location.hash.slice(1) || 'ala2', d?.spec)
   const hot = window.claude?.hot
   hot?.snapshot(() => (sampleId ? { sampleId, spec } : {}))
   if (hot?.ready) hot.ready(start); else start(hot?.data)
