@@ -1,29 +1,17 @@
 // Opens the built pages in a real browser: npm run build && npm run test:browser
 import test, { after, afterEach, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { createServer, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { readFile } from 'node:fs/promises'
-import { extname, join, normalize } from 'node:path'
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright'
+import { join } from 'node:path'
+import type { Browser, BrowserContext, Page } from 'playwright'
+import { launch, serveFolder } from './serve.ts'
 
 const dist = join(import.meta.dirname, '../../dist')
-const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.gif': 'image/gif' }
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, DESK = { viewport: { width: 1280, height: 800 } }
-let server: Server, browser: Browser, base = ''
+let site: Awaited<ReturnType<typeof serveFolder>>, browser: Browser, base = ''
 let context: BrowserContext | undefined, faults: string[] = []
 
-before(async () => {
-  server = createServer(async (q, r) => {
-    const path = normalize(decodeURIComponent(new URL(q.url!, 'http://x').pathname))
-    try { const body = await readFile(join(dist, path)); r.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'application/octet-stream' }).end(body) } catch { r.writeHead(404).end() }
-  })
-  await new Promise<void>(ok => server.listen(0, '127.0.0.1', ok))
-  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
-  // Machines without a GPU draw WebGL in software.
-  browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
-})
-after(async () => { await browser?.close(); server?.close() })
+before(async () => { site = await serveFolder(dist); base = site.url; browser = await launch() })
+after(async () => { await browser?.close(); site?.close() })
 
 async function open(path: string, size: object): Promise<Page> {
   faults = []

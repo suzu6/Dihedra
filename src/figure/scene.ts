@@ -31,6 +31,8 @@ export class Scene {
     this.metal = metalMask(first, t.symbols)
     this.setBonds(0, first)
   }
+  /** Replaces the colours of elements where `of` names one. */
+  recolor(of: (atom: number, symbol: string) => string | undefined): void { this.t.symbols.forEach((s, i) => { this.colors[i] = of(i, s) ?? elementColor(s) }) }
   /** Bonds are found again for every frame, so reactions show. */
   bonds(frame: number): Uint32Array {
     if (this.t.n > BOND_LIMIT) return new Uint32Array()

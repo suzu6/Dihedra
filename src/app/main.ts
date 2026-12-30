@@ -3,15 +3,17 @@ import { chain, kindOf, value } from '../core/measure.ts'
 import { minImage } from '../core/cell.ts'
 import type { Rdf } from '../core/rdf.ts'
 import { summary } from '../core/stats.ts'
-import { fit, MAX_MEASUREMENTS, normalizeSpec, type PanelKind, type Spec } from '../spec.ts'
+import { backdrop, fit, MAX_MEASUREMENTS, normalizeSpec, type PanelKind, type Spec } from '../spec.ts'
 import { Scene } from '../figure/scene.ts'
 import { buildFigure, energyMap, strip, type Figure } from '../figure/figure.ts'
 import { formatValue } from '../figure/labels.ts'
 import { esc, n2, PAPER, type Plot, type Theme } from '../figure/svg.ts'
-import { Renderer } from './renderer.ts'
-import { overlaySvg, pickAt, rot, scaleOf } from './view.ts'
-import { Movie } from './movie.ts'
-import { Remote, type Job } from './remote.ts'
+import { Renderer } from '../viewer/renderer.ts'
+import { firstView, overlaySvg, pickAt, rot } from '../viewer/view.ts'
+import { gestures } from '../viewer/gestures.ts'
+import { Movie } from '../viewer/movie.ts'
+import { Remote, remoteSource, type Job } from '../viewer/remote.ts'
+import { serve } from '../viewer/serve.ts'
 import { AdsorptionView, adsorptionMessage } from './adsorption.ts'
 import { waterBox } from './bench.ts'
 import { prepareSave, save, toPng } from './export.ts'
@@ -43,8 +45,9 @@ let plots: Plot[] = []
 let map: ReturnType<typeof energyMap> | null = null
 let movie: Movie
 /** Reads the file for the screen, for the passes over all frames, and finds bonds. The page itself only draws. */
-const reader = new Remote('worker.js'), scanner = new Remote('worker.js')
-const helpers = Array.from({ length: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 3)) }, () => new Remote('worker.js'))
+const remote = () => new Remote(() => new Worker('worker.js', { type: 'module' }), serve)
+const reader = remote(), scanner = remote()
+const helpers = Array.from({ length: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 3)) }, remote)
 /** Values of a measurement at every frame. NaN where they are not known yet. */
 type Series = { v: Float64Array; known: number; job: Job<null> }
 const seriesCache = new Map<string, Series>()
@@ -108,44 +111,14 @@ function showPick(): void {
   $('trackheight').textContent = ads.isTracked(last) ? '高さの追跡をやめる' : 'この分子の高さを追う'
 }
 function setupView(): void {
-  const c = renderer.canvas, ptr = new Map<number, [number, number]>()
-  let moved = 0, multi = false
-  c.addEventListener('pointerdown', e => { c.setPointerCapture(e.pointerId); if (!ptr.size) { moved = 0; multi = false } ptr.set(e.pointerId, [e.offsetX, e.offsetY]); if (ptr.size > 1) multi = true })
-  c.addEventListener('pointermove', e => {
-    const last = ptr.get(e.pointerId)
-    if (!last) return
-    const [dx, dy] = [e.offsetX - last[0], e.offsetY - last[1]], v = spec.view
-    moved += Math.abs(dx) + Math.abs(dy)
-    if (ptr.size === 2) {
-      const o = [...ptr].find(([id]) => id !== e.pointerId)![1]
-      v.extent = zoom(v.extent * (Math.hypot(last[0] - o[0], last[1] - o[1]) / Math.max(1, Math.hypot(e.offsetX - o[0], e.offsetY - o[1]))))
-      pan(dx / 2, dy / 2)
-    } else if (e.shiftKey || e.buttons & 2) pan(dx, dy)
-    else if (moved > 4) v.rotation = rot(dx * 0.008, dy * 0.008, v.rotation)
-    ptr.set(e.pointerId, [e.offsetX, e.offsetY])
-    redraw()
+  const c = renderer.canvas
+  gestures(c, {
+    view: () => spec?.view, changed: redraw, done: changed,
+    tap(x, y) {
+      const i = pickAt(c, scene, spec.frame, spec.view, x, y)
+      if (i >= 0) { picked = picked.includes(i) ? picked.filter(a => a !== i) : [...picked, i].slice(-4); showPick(); redraw() }
+    },
   })
-  const up = (e: PointerEvent) => {
-    const had = ptr.delete(e.pointerId)
-    if (had && !ptr.size) {
-      if (moved <= 4 && !multi && e.type === 'pointerup' && e.button === 0) {
-        const i = pickAt(c, scene, spec.frame, spec.view, e.offsetX, e.offsetY)
-        if (i >= 0) { picked = picked.includes(i) ? picked.filter(a => a !== i) : [...picked, i].slice(-4); showPick(); redraw() }
-      } else changed()
-    }
-  }
-  c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up)
-  c.addEventListener('contextmenu', e => e.preventDefault())
-  c.addEventListener('wheel', e => { e.preventDefault(); spec.view.extent = zoom(spec.view.extent * Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.003)); redraw(); changed() }, { passive: false })
-  c.addEventListener('keydown', e => {
-    const r = { ArrowLeft: [-0.1, 0], ArrowRight: [0.1, 0], ArrowUp: [0, -0.1], ArrowDown: [0, 0.1] }[e.key]
-    if (r) { spec.view.rotation = rot(r[0], r[1], spec.view.rotation); e.preventDefault(); redraw(); changed() }
-  })
-  const pan = (dx: number, dy: number) => {
-    const v = spec.view, k = scaleOf(c, v)
-    v.center = v.center.map((q, i) => q - (dx / k) * v.rotation[i] + (dy / k) * v.rotation[3 + i])
-  }
-  const zoom = (x: number) => Math.max(0.5, Math.min(1e5, x))
 }
 
 // ---- Plots
@@ -329,7 +302,7 @@ function syncControls(): void {
   for (const [i, id] of ['rdfA', 'rdfB'].entries()) { input(id).replaceChildren(...els.map(e => new Option(e, e))); input(id).value = f.rdf.pair[i] }
   $('rdfbox').hidden = !f.panels.includes('rdf')
   $('solventbox').hidden = !scene.water.includes(1)
-  $('view').classList.toggle('dark', v.background === 'dark')
+  $('view').classList.toggle('dark', backdrop(v).dark)
   input('seek').max = String(t.frames.length - 1)
 }
 function setupControls(): void {
@@ -413,7 +386,7 @@ async function open(files: { name: string; blob: Blob }[], specs: object[], labe
   if ('needsTopology' in o) return o
   // Passes over the old file would only delay this one.
   for (const s of seriesCache.values()) s.job.cancel()
-  const [next] = await Promise.all([Movie.start(reader, helpers, o), scanner.ask('open', { files })])
+  const [next] = await Promise.all([remoteSource(reader, helpers, o).then(s => Movie.start(s)), scanner.ask('open', { files })])
   if (mine !== opening) return false
   let sp: Spec | null = null, raw: any = {}
   for (const s of specs) { try { sp = normalizeSpec(s, next.t); raw = s; break } catch (e) { if (s === specs.at(-1)) throw e } }
@@ -422,10 +395,7 @@ async function open(files: { name: string; blob: Blob }[], specs: object[], labe
   movie = next; t = next.t; scene = next.scene; spec = sp!; wanted = spec.frame; picked = []
   movie.show(spec.frame)
   seriesCache.clear(); rdfCache.clear(); $('scan').textContent = ''; setPlaying(false)
-  const slab = scene.metal.includes(1)
-  // A surface is seen from the side, with the normal upwards, as in most papers.
-  if (slab && !raw.view?.rotation) spec.view.rotation = rot(0.35, 0.12, [1, 0, 0, 0, 0, 1, 0, -1, 0])
-  if (!raw.view?.extent) Object.assign(spec.view, fit(t, !slab && scene.water.includes(1) && scene.water.includes(0) ? i => !scene.water[i] : undefined))
+  Object.assign(spec.view, firstView(scene, raw.view))
   firstRotation = spec.view.rotation
   renderer.setScene(scene)
   renderer.depth = fit(t).extent * 2 + 20

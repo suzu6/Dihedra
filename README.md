@@ -14,6 +14,70 @@ Click atoms in a molecular dynamics trajectory, and get the publication figure o
 
 The button 分子だけ表示 hides the plots and the figure, and the molecule fills the window with its playback controls. An address opens an example like that at once: `viewer.html#co2-graphene-3d`. Without `-3d` the plots are there. The same address works in an `<iframe>` on another page.
 
+## In your own app
+
+> Not on npm yet. `npm run build:package` makes the package in `build/npm`, and `npm pack ./build/npm` a file that `npm install` takes.
+
+The 3D view is a part that other web apps can use. It fills an element, brings no buttons and no text of its own, depends on no framework and no other package, and adds about 20 kB to a page.
+
+```ts
+import { fromArrays } from 'dihedra'
+import { Viewer } from 'dihedra/viewer'
+
+const viewer = new Viewer(document.querySelector('#molecule')!)       // give the element a height
+await viewer.load(fromArrays({ symbols: ['O', 'H', 'H'], positions }))  // xyzxyz… in Å, frame after frame
+viewer.on('select', atoms => console.log(atoms))
+viewer.play()
+```
+
+- `load()` takes `fromArrays()`, any other source of frames, or a trajectory in memory. A single structure is a trajectory of one frame. `openFiles(files)` reads the formats in the [table below](#files) from a file input.
+- `set()` changes the look at any time: `view` (direction, zoom, `background` such as `#f4f5f6`, style, water), `selection`, `lines` (2 to 4 atoms with their distance or angle), `marks` (circled atoms), `colors`, `bonds`, `cell`, `speed` and `loop`.
+- `seek(frame)`, `play()`, `pause()`, `fit()` and `image()`, a PNG of what is on screen. `frame`, `length`, `playing`, `selection` and `view` tell the present state.
+- `on()` reports `select`, `pick`, `frame`, `view`, `stop` and `error`. Only what the reader and playback do is reported, not what your code sets, so two viewers can follow each other without an echo.
+- Bonds are guessed from distances in every frame. If you know them, say so: `load(source, { bonds: [[0, 1], [0, 2]] })`.
+- `pageScroll: true` leaves the wheel and vertical swipes to the page.
+- `destroy()` gives the memory and the GPU context back. Call it when the element goes away, because browsers allow only about 16 such contexts.
+
+In React:
+
+```tsx
+import { useEffect, useRef } from 'react'
+import { Viewer, type PlayableSource } from 'dihedra/viewer'
+
+type Props = { source: PlayableSource; frame: number; selection: number[]; onSelect(atoms: number[]): void }
+
+export function Molecule({ source, frame, selection, onSelect }: Props) {
+  const box = useRef<HTMLDivElement>(null), viewer = useRef<Viewer>(null), latest = useRef({ frame, selection, onSelect })
+  latest.current = { frame, selection, onSelect }
+
+  useEffect(() => {
+    const v = (viewer.current = new Viewer(box.current!))
+    v.on('select', atoms => latest.current.onSelect(atoms))
+    return () => { viewer.current = null; v.destroy() }
+  }, [])
+  useEffect(() => {
+    const v = viewer.current!
+    v.load(source, { frame: latest.current.frame }).then(shown => { if (shown) v.set({ selection: latest.current.selection }) }, console.error)
+  }, [source])
+  useEffect(() => { if (viewer.current?.length) viewer.current.seek(frame).catch(console.error) }, [frame])
+  useEffect(() => { if (viewer.current?.length) viewer.current.set({ selection }) }, [selection])
+
+  return <div ref={box} style={{ height: 320 }} />
+}
+```
+
+Large files are better read in workers, which also search for the bonds. Where the worker's file ends up depends on the bundler, so you start it. This line works in Vite:
+
+```ts
+import { openInWorkers } from 'dihedra/workers'
+
+const source = await openInWorkers(input.files!, () => new Worker(new URL('dihedra/worker', import.meta.url), { type: 'module' }))
+await viewer.load(source)
+// later: source.close() stops the workers
+```
+
+A strict content security policy needs `'wasm-unsafe-eval'` in `script-src` for the fast bond search, and works without it at a lower speed.
+
 ## Molecules on a surface
 
 Open a slab with molecules on it, and the surface is found on its own: the atoms bonded into an endless sheet or solid. The page then shows, and the figure can contain:
@@ -51,6 +115,7 @@ npm ci
 npm run dev      # http://127.0.0.1:5178, a page of live examples; the viewer is at /viewer.html
 npm test
 npm run build && npm run test:browser   # the pages in headless Chromium; first: npx playwright install chromium
+npm run build:package && npm run test:package   # the npm package, installed in another app
 npm run bench    # reading and analysis speed on this machine
 ```
 
@@ -68,7 +133,7 @@ node cli/dihedra.ts figure examples/ala2.dtrj examples/ramachandran.json -o figu
 
 - `info` and `atoms` find the indices, so nobody has to guess them.
 - `measure` with `-o` reports which atoms were measured, by name, whether they are bonded, and the mean and spread. Read it to catch a wrong index. Without `-o`, the CSV goes to stdout.
-- `figure` writes `.svg`, `.png` or `.gif`. A GIF shows the figure over time, and a line in the plots against time marks the frame: `-o a.gif --frames 0:100 --fps 5`. `--dpi 150` is enough for an agent to look at its own figure; the default, 600, is for print. The PNG uses a font that comes with this repository, so it looks the same on every computer. An SVG shows up to 6,000 atoms and a PNG up to 200,000.
+- `figure` writes `.svg`, `.png` or `.gif`. A GIF shows the figure over time, and a line in the plots against time marks the frame: `-o a.gif --frames 0:100 --fps 5`. `--dpi 150` is enough for an agent to look at its own figure; the default, 600, is for print. PNG and GIF need the package [`dihedra-png`](png), which is part of this repository and brings the font, so it looks the same on every computer. An SVG shows up to 6,000 atoms and a PNG up to 200,000.
 - Every command reads its files, writes its result and keeps nothing, so the same input gives the same output.
 - The command line reads every format in the table below, one frame at a time. XTC, TRR and DCD hold only coordinates, so add the file that names the atoms: `measure run.xtc 4,6,8,14 --top system.gro -o a.csv`. `--frames 1000:5000:10` measures a part.
 - Names from another file are checked: the number of atoms, the elements if the trajectory has them, and whether hydrogens have one bond. A system without hydrogens in the wrong order cannot be noticed, and the report says so.
@@ -137,4 +202,4 @@ The other two were computed for this repository with OpenMM and `examples/simula
 
 ## Third-party
 
-`fonts/` holds Liberation Sans, under the [SIL Open Font License](fonts/LICENSE). PNG files are rendered by [resvg](https://github.com/thx/resvg-js) (MPL-2.0), an optional dependency.
+[`png/`](png) holds Liberation Sans, under the [SIL Open Font License](png/fonts/LICENSE), and depends on [resvg](https://github.com/thx/resvg-js) (MPL-2.0), which renders PNG files. The package `dihedra` itself contains neither.

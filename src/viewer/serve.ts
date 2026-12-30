@@ -7,7 +7,7 @@ import { frames, type FrameSource } from '../core/source.ts'
 import { minImage, type MinImage } from '../core/cell.ts'
 import { chain, checkAtoms, value } from '../core/measure.ts'
 import { fromBlob } from '../read/bytes.ts'
-import { formatOf, NeedsTopology, openSource, readTopology, type NamedFile } from '../read/open.ts'
+import { arrange, NeedsTopology, openSource, readTopology, type NamedFile } from '../read/open.ts'
 
 /** What the page can ask of the code that reads files. It normally runs in workers, so that the page never waits for it. */
 export type Requests = {
@@ -26,7 +26,7 @@ export type Requests = {
 export type Opened = Pick<FrameSource, 'n' | 'symbols' | 'names' | 'resnames' | 'length' | 'warnings'> & { files: string[] }
 export type Name = keyof Requests
 type Message = { id: number; name: Name; ask: any } | { id: number; cancel: true }
-type Port = { postMessage(m: unknown, transfer: Transferable[]): void; onmessage: ((e: MessageEvent) => unknown) | null }
+export type Port = { postMessage(m: unknown, transfer: Transferable[]): void; onmessage: ((e: MessageEvent) => unknown) | null }
 
 export function serve(port: Port): void {
   let source: FrameSource | null = null, symbols: string[] = []
@@ -104,16 +104,4 @@ export function serve(port: Port): void {
     } catch (e) { port.postMessage({ id, error: (e as Error).message }, []) }
     cancelled.delete(id)
   }
-}
-
-/** Decides which of the files is the trajectory. A structure file is one itself, unless the other holds more than it does. */
-async function arrange(files: NamedFile[]): Promise<{ main: NamedFile; names?: NamedFile }> {
-  if (files.length === 1) return { main: files[0] }
-  if (files.length !== 2) throw new Error('Open one file, or a trajectory together with one file that names its atoms.')
-  const rank = { xtc: 0, trr: 0, dcd: 0, dump: 1, xyz: 2, vasp: 2, dtrj: 2, pdb: 3, gro: 4, psf: 5, data: 5 }
-  const [a, b] = await Promise.all(files.map(async f => rank[await formatOf(f)]))
-  const [main, names, lead] = a <= b ? [files[0], files[1], a] : [files[1], files[0], b]
-  if (lead > 1) throw new Error(`${main.name} already says what its atoms are. Open it alone.`)
-  if (a === b) throw new Error('Both files are trajectories. Open one of them with a file that names its atoms.')
-  return { main, names }
 }

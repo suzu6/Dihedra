@@ -1,5 +1,5 @@
 import type { Measurement } from '../core/types.ts'
-import type { View } from '../spec.ts'
+import { backdrop, type View } from '../spec.ts'
 import { fogPerAngstrom, type Scene } from './scene.ts'
 import { chain, value } from '../core/measure.ts'
 import { minImage } from '../core/cell.ts'
@@ -27,7 +27,7 @@ export function snapshot(sc: Scene, frame: number, v: View, ms: Measurement[], b
     return [cx + k * (R[0] * dx + R[1] * dy + R[2] * dz), cy - k * (R[3] * dx + R[4] * dy + R[5] * dz), R[6] * dx + R[7] * dy + R[8] * dz]
   }
   const inside = (q: number[], m: number) => q[0] > b.x - m && q[0] < b.x + b.w + m && q[1] > b.y - m && q[1] < b.y + b.h + m
-  const dark = v.background === 'dark', edge = dark ? '#05070a' : '#20242a', bg = dark ? '#12161c' : '#ffffff'
+  const { dark, color: bg } = backdrop(v), edge = dark ? '#05070a' : '#20242a'
   const items: [number, string][] = []
   const grads = new Map<string, string>()
   const lw = n2(Math.min(0.5, k * 0.04))

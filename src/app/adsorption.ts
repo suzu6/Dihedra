@@ -5,7 +5,7 @@ import { coveragePlot, densityPlot, heightMap, tiltPlot, trackColor } from '../f
 import { timeAxis } from '../figure/figure.ts'
 import { n2, PAPER, type Plot } from '../figure/svg.ts'
 import { MAX_TRACKS, type Spec } from '../spec.ts'
-import type { Job, Remote } from './remote.ts'
+import type { Job, Remote } from '../viewer/remote.ts'
 
 const $ = <T extends Element = HTMLElement>(id: string): T => document.getElementById(id) as unknown as T
 const input = (id: string) => $<HTMLInputElement & HTMLSelectElement>(id)
