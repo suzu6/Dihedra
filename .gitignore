@@ -1,3 +1,4 @@
 node_modules
 dist
 /figure.svg
+test/data/.*

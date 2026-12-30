@@ -1,11 +1,11 @@
 import type { Trajectory } from '../core/types.ts'
 import type { View } from '../spec.ts'
-import { findBonds, waterMask } from '../core/bonds.ts'
+import { findBonds, metalMask, waterMask, without } from '../core/bonds.ts'
 import { covalentRadius, elementColor } from '../core/elements.ts'
 import { minImage } from '../core/cell.ts'
 
 /** Above this many atoms bonds are not searched for, and atoms are drawn larger instead. */
-export const BOND_LIMIT = 60_000
+export const BOND_LIMIT = 1_500_000
 
 /** How fast atoms behind the centre fade into the background, per Å. At most 0.7. Small molecules barely need it. */
 export const fogPerAngstrom = (n: number, v: View): number => (n > 100 ? 0.55 : 0.12) / v.extent
@@ -14,27 +14,41 @@ export const fogPerAngstrom = (n: number, v: View): number => (n > 100 ? 0.55 : 
 export class Scene {
   readonly t: Trajectory
   readonly water: Uint8Array
+  /** Atoms of a metal slab or particle. They are drawn as touching balls, and the bonds among them are left out. */
+  readonly metal: Uint8Array
   readonly colors: string[]
+  /** How many frames of bonds to keep. */
+  keep = 64
+  private radii: Float32Array
   private cache = new Map<number, Uint32Array>()
-  constructor(t: Trajectory) {
+  /** `first` is the bonds of frame 0, when they are known already. */
+  constructor(t: Trajectory, first?: Uint32Array) {
     this.t = t
     this.colors = t.symbols.map(elementColor)
-    this.water = waterMask(this.bonds(0), t.symbols)
+    this.radii = Float32Array.from(t.symbols, covalentRadius)
+    first ??= t.n > BOND_LIMIT ? new Uint32Array() : findBonds(t.frames[0], t.symbols, t.cells[0])
+    this.water = waterMask(first, t.symbols)
+    this.metal = metalMask(first, t.symbols)
+    this.setBonds(0, first)
   }
   /** Bonds are found again for every frame, so reactions show. */
   bonds(frame: number): Uint32Array {
     if (this.t.n > BOND_LIMIT) return new Uint32Array()
-    let b = this.cache.get(frame)
-    if (!b) {
-      if (this.cache.size > 64) this.cache.delete(this.cache.keys().next().value!)
-      this.cache.set(frame, (b = findBonds(this.t.frames[frame], this.t.symbols, this.t.cells[frame])))
-    }
+    return this.cache.get(frame) ?? this.setBonds(frame, findBonds(this.t.frames[frame], this.t.symbols, this.t.cells[frame]))
+  }
+  hasBonds(frame: number): boolean { return this.t.n > BOND_LIMIT || this.cache.has(frame) }
+  /** Takes the bonds of a frame that were found elsewhere. */
+  setBonds(frame: number, all: Uint32Array): Uint32Array {
+    const b = this.metal.includes(1) ? without(all, this.metal) : all
+    if (this.cache.size > this.keep) this.cache.delete(this.cache.keys().next().value!)
+    this.cache.set(frame, b)
     return b
   }
+  dropBonds(frame: number): void { this.cache.delete(frame) }
   visible(i: number, v: View): boolean { return !(this.water[i] && v.solvent === 'hide') }
   radius(i: number, v: View): number {
-    const r = covalentRadius(this.t.symbols[i])
-    if (this.t.n > BOND_LIMIT) return Math.min(1.6, r) * v.atomScale
+    const r = this.radii[i]
+    if (this.metal[i] || this.t.n > BOND_LIMIT) return Math.min(1.6, r) * v.atomScale
     const base = (0.14 + r * 0.32) * v.atomScale
     return this.water[i] && v.solvent === 'thin' ? base * 0.42 : base
   }

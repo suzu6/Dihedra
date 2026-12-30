@@ -1,8 +1,7 @@
-import type { Trajectory } from '../core/types.ts'
-import { isPacked, parseAny, readXyz } from '../core/parse.ts'
-import { chain, kindOf, series, unitOf } from '../core/measure.ts'
+import type { Measurement, Trajectory } from '../core/types.ts'
+import { chain, kindOf, value } from '../core/measure.ts'
 import { minImage } from '../core/cell.ts'
-import { rdfSteps, type Rdf } from '../core/rdf.ts'
+import type { Rdf } from '../core/rdf.ts'
 import { summary } from '../core/stats.ts'
 import { fit, MAX_MEASUREMENTS, normalizeSpec, type PanelKind, type Spec } from '../spec.ts'
 import { Scene } from '../figure/scene.ts'
@@ -10,6 +9,8 @@ import { buildFigure, energyMap, strip, type Figure } from '../figure/figure.ts'
 import { anchor, formatValue, labelText, placeLabels } from '../figure/labels.ts'
 import { esc, n2, PAPER, type Plot, type Theme } from '../figure/svg.ts'
 import { Renderer } from './renderer.ts'
+import { Movie } from './movie.ts'
+import { Remote, type Job } from './remote.ts'
 import { waterBox } from './bench.ts'
 import { prepareSave, save, toPng } from './export.ts'
 
@@ -34,12 +35,47 @@ let renderer: Renderer
 let figure: Figure | null = null
 let plots: Plot[] = []
 let map: ReturnType<typeof energyMap> | null = null
-const seriesCache = new Map<string, Float64Array>()
+let movie: Movie
+/** Reads the file for the screen, for the passes over all frames, and finds bonds. The page itself only draws. */
+const reader = new Remote('worker.js'), scanner = new Remote('worker.js')
+const helpers = Array.from({ length: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 3)) }, () => new Remote('worker.js'))
+/** Values of a measurement at every frame. NaN where they are not known yet. */
+type Series = { v: Float64Array; known: number; job: Job<null> }
+const seriesCache = new Map<string, Series>()
 const rdfCache = new Map<string, Rdf | Error>()
-const ser = (atoms: number[]): Float64Array => {
-  const k = atoms.join()
-  if (!seriesCache.has(k)) seriesCache.set(k, series(t, { label: '', atoms }))
-  return seriesCache.get(k)!
+const ser = (atoms: number[]): Float64Array => scan(atoms).v
+function scan(atoms: number[]): Series {
+  const k = atoms.join(), old = seriesCache.get(k)
+  if (old) return old
+  // Measurements that are asked for together share one pass over the file.
+  batch ??= startBatch()
+  const at = batch.lists.push(atoms) - 1, { got } = batch
+  const s: Series = { v: new Float64Array(movie.length).fill(NaN), known: 0, job: batch.job }
+  got.push((from, values) => { s.v.set(values[at], from); s.known = from + values[at].length })
+  seriesCache.set(k, s)
+  return s
+}
+/** The value on screen, which is known before the pass over all frames has reached it. */
+const nowOf = (atoms: number[]): number => value(chain(t.frames[spec.frame], atoms, minImage(t.cells[spec.frame])))
+type Batch = { lists: number[][]; got: ((from: number, values: Float64Array[]) => void)[]; job: Job<null> }
+let batch: Batch | null = null
+function startBatch(): Batch {
+  const b = { lists: [], got: [] } as unknown as Batch, m = movie
+  let ask: Job<null> | undefined
+  b.job = Promise.resolve().then(() => {
+    batch = null
+    return (ask = scanner.ask('series', { measurements: b.lists.map(atoms => ({ label: '', atoms })) }, p => { for (const g of b.got) g(p.from, p.values); if (m === movie) scanned() }))
+  }) as Job<null>
+  b.job.cancel = () => ask?.cancel()
+  b.job.catch(e => { if (m === movie) $('scan').textContent = `読み取りに失敗: ${(e as Error).message}` })
+  return b
+}
+let scanTimer = 0
+/** Shows the values found so far, a few times per second. */
+function scanned(): void {
+  const all = spec.measurements.map(m => scan(m.atoms).known), least = Math.min(movie.length, ...all)
+  $('scan').textContent = least < movie.length ? `全コマを測定中 ${Math.floor((least / movie.length) * 100)}%` : ''
+  scanTimer ||= window.setTimeout(() => { scanTimer = 0; listStats(); drawPlots() }, least < movie.length ? 400 : 0)
 }
 const name = (i: number) => (t.names?.[i] ?? t.symbols[i]) + `(${i})`
 const fmt = (v: number, atoms: number[]) => formatValue(v, kindOf({ label: '', atoms })) || '–'
@@ -74,7 +110,7 @@ function overlay(): void {
   const one = (atoms: number[], color: string, label: string, off: number) => {
     const q = chain(p, atoms, mi).map(project)
     s += `<path d="M${q.map(a => `${n2(a[0])} ${n2(a[1])}`).join('L')}" fill="none" stroke="${color}" stroke-width="4" stroke-linecap="round" stroke-dasharray="9 7" stroke-dashoffset="${off * 8}"/>`
-    labels.push({ at: anchor(q), text: labelText({ label, atoms }, ser(atoms)[spec.frame], spec.view.values) })
+    labels.push({ at: anchor(q), text: labelText({ label, atoms }, nowOf(atoms), spec.view.values) })
   }
   spec.measurements.forEach((m, i) => one(m.atoms, `var(--s${i})`, m.label, i))
   if (picked.length > 1) one(picked, ink, '', 0)
@@ -102,7 +138,7 @@ function showPick(): void {
   if (!picked.length) return
   const names = picked.map(name).join(' – ')
   const ok = picked.length > 1
-  $('picktext').textContent = ok ? `${names}  ${KIND[kindOf({ label: '', atoms: picked })]} ${fmt(ser(picked)[spec.frame], picked)}` : `${names}  あと1〜3個選ぶと測れます`
+  $('picktext').textContent = ok ? `${names}  ${KIND[kindOf({ label: '', atoms: picked })]} ${fmt(nowOf(picked), picked)}` : `${names}  あと1〜3個選ぶと測れます`
   const full = spec.measurements.length >= MAX_MEASUREMENTS
   input('track').disabled = !ok || full
   $('track').textContent = full ? `最大${MAX_MEASUREMENTS}件` : '追跡する'
@@ -150,16 +186,21 @@ function setupView(): void {
 
 // ---- Plots
 
+function statsOf(m: Measurement): string {
+  const k = kindOf(m), q = summary(ser(m.atoms), k)
+  return `${KIND[k]} ${m.atoms.map(name).join(' – ')}\n平均 ${fmt(q.mean, m.atoms)}、標準偏差 ${fmt(q.sd, m.atoms)}${k === 'dihedral' && q.sd > 60 ? '。広く分布していて、平均は代表値になりません' : ''}`
+}
+const listStats = (): void => { document.querySelectorAll('#list .m small').forEach((e, i) => { if (spec.measurements[i]) e.textContent = statsOf(spec.measurements[i]) }) }
 function drawList(): void {
   const list = $('list')
   list.replaceChildren(...spec.measurements.map((m, i) => {
-    const row = document.createElement('div'), k = kindOf(m), q = summary(ser(m.atoms), k)
+    const row = document.createElement('div')
     row.className = 'm'
     row.innerHTML = `<i style="background:var(--s${i})"></i><input maxlength="40" aria-label="名前"><small></small><b></b><button aria-label="削除" title="削除">✕</button>`
     const [inp, sm, del] = [row.querySelector('input')!, row.querySelector('small')!, row.querySelector('button')!]
     inp.value = m.label
     inp.oninput = () => { m.label = inp.value || '?'; drawPlots(); redraw(); changed() }
-    sm.textContent = `${KIND[k]} ${m.atoms.map(name).join(' – ')}\n平均 ${fmt(q.mean, m.atoms)}、標準偏差 ${fmt(q.sd, m.atoms)}${k === 'dihedral' && q.sd > 60 ? '。広く分布していて、平均は代表値になりません' : ''}`
+    sm.textContent = statsOf(m)
     sm.style.whiteSpace = 'pre-line'
     del.onclick = () => { spec.measurements.splice(i, 1); measurementsChanged() }
     return row
@@ -187,21 +228,39 @@ function cursor(): void {
   const f = spec.frame, ms = spec.measurements
   $('now').textContent = spec.time ? `${+(f * spec.time.perFrame).toPrecision(8)} ${spec.time.unit}` : `${f} / ${t.frames.length - 1}`
   input('seek').value = String(f)
-  document.querySelectorAll('#list .m b').forEach((b, i) => { if (ms[i]) b.textContent = fmt(ser(ms[i].atoms)[f], ms[i].atoms) })
+  document.querySelectorAll('#list .m b').forEach((b, i) => { if (ms[i]) b.textContent = fmt(nowOf(ms[i].atoms), ms[i].atoms) })
   if (plots.length) {
     const x = plots[0].x(f * (spec.time?.perFrame ?? 1)), last = plots[plots.length - 1].box
     $('cur')?.setAttribute('d', `M${n2(x)} ${plots[0].box.y}V${last.y + last.h}`)
     const g = $('curdots')
-    if (g) g.innerHTML = plots.map((p, i) => { const v = ser(ms[i].atoms)[f]; return Number.isFinite(v) ? `<circle cx="${n2(x)}" cy="${n2(p.y(v))}" r="5" fill="var(--s${i})" stroke="var(--bg)" stroke-width="2"/>` : '' }).join('')
+    if (g) g.innerHTML = plots.map((p, i) => { const v = nowOf(ms[i].atoms); return Number.isFinite(v) ? `<circle cx="${n2(x)}" cy="${n2(p.y(v))}" r="5" fill="var(--s${i})" stroke="var(--bg)" stroke-width="2"/>` : '' }).join('')
   }
   if (map) {
-    const [x, y] = [ser(ms[0].atoms)[f], ser(ms[1].atoms)[f]], d = $('mapdot')
+    const [x, y] = [nowOf(ms[0].atoms), nowOf(ms[1].atoms)], d = $('mapdot')
     d.setAttribute('visibility', Number.isFinite(x + y) ? 'visible' : 'hidden')
     if (Number.isFinite(x + y)) { d.setAttribute('cx', n2(map.x(x))); d.setAttribute('cy', n2(map.y(y))) }
   }
   if (picked.length > 1) showPick()
 }
-function go(f: number): void { spec.frame = Math.max(0, Math.min(t.frames.length - 1, Math.round(f))); cursor(); redraw() }
+let wanted = 0, seeking = false
+/** Goes to a frame as soon as it is loaded. While one is on its way only the latest wish is kept, so dragging the slider does not pile up work. */
+function go(f: number): void {
+  wanted = Math.max(0, Math.min(movie.length - 1, Math.round(f)))
+  if (movie.has(wanted)) land(wanted)
+  else if (!seeking) void seek()
+}
+async function seek(): Promise<void> {
+  seeking = true
+  try {
+    for (const m = movie; m === movie && !(movie.has(wanted) && spec.frame === wanted);) {
+      const f = wanted
+      await m.load(f)
+      if (m === movie) land(f)
+    }
+  } catch (e) { $('info').textContent = `コマ ${wanted} を読めません: ${(e as Error).message}`; setPlaying(false) }
+  seeking = false
+}
+function land(f: number): void { spec.frame = f; movie.show(f); void movie.load(f); cursor(); redraw() }
 function setupPlots(): void {
   const strips = $('strips')
   const at = (e: PointerEvent) => { const p = plots[0]; if (p) go(((e.clientX - strips.getBoundingClientRect().left - p.box.x) / p.box.w) * (t.frames.length - 1)) }
@@ -234,29 +293,31 @@ function setPlaying(on: boolean): void {
 
 let timer = 0
 /** Rebuilds the figure and the JSON a moment after the last change, and not while playing. */
-function changed(): void { clearTimeout(timer); timer = window.setTimeout(() => { if (!playing) void drawFigure() }, 180) }
+function changed(): void { if (!movie) return; clearTimeout(timer); timer = window.setTimeout(() => { if (!playing) void drawFigure() }, 180) }
 const rdfKey = () => `${spec.figure.rdf.pair}|${spec.figure.rdf.rmax}`
 let job = 0
 async function drawFigure(): Promise<void> {
   const mine = ++job
   if (document.activeElement !== $('spec')) $<HTMLTextAreaElement>('spec').value = JSON.stringify(spec, (_, v) => (typeof v === 'number' ? +v.toFixed(5) : v), 1).replace(/\[\s+([^[\]{}]*?)\s+\]/g, (_, s) => `[${s.replace(/\s+/g, ' ')}]`)
   let pre: Rdf | undefined
+  const waiting = spec.measurements.map(m => scan(m.atoms)).filter(s => s.known < movie.length)
+  if (waiting.length) {
+    $('msg').textContent = '全コマの測定が終わると図を作ります。'
+    try { await Promise.all(waiting.map(s => s.job)) } catch (e) { $('msg').textContent = `図を作れません: ${(e as Error).message}`; return }
+    if (mine !== job) return
+    $('msg').textContent = ''
+  }
+  const frame = spec.frame
+  if (!movie.has(frame)) return
   if (spec.figure.panels.includes('rdf')) {
     const k = rdfKey()
     if (!rdfCache.has(k)) {
       try {
-        const it = rdfSteps(t, ...spec.figure.rdf.pair, { rmax: spec.figure.rdf.rmax })
-        let last = performance.now()
-        for (;;) {
-          const s = it.next()
-          if (s.done) { rdfCache.set(k, s.value); break }
-          if (performance.now() - last > 30) {
-            $('msg').textContent = `g(r) を計算中 ${Math.round(s.value * 100)}%`
-            await new Promise(r => setTimeout(r)); last = performance.now()
-            if (mine !== job) return
-          }
-        }
-      } catch (e) { rdfCache.set(k, e as Error) }
+        const calc = scanner.ask('rdf', { pair: spec.figure.rdf.pair, opts: { rmax: spec.figure.rdf.rmax } }, p => { if (mine === job) $('msg').textContent = `g(r) を計算中 ${Math.round(p * 100)}%`; else calc.cancel() })
+        const g = await calc
+        if (mine !== job) return
+        rdfCache.set(k, g)
+      } catch (e) { if (mine !== job) return; rdfCache.set(k, e as Error) }
       $('msg').textContent = ''
     }
     const r = rdfCache.get(k)!
@@ -331,8 +392,8 @@ function setupControls(): void {
     if (e.key === ' ') { e.preventDefault(); setPlaying(!playing) } else if (e.key === 'Escape') $('clear').click(); else if (e.key === 'Enter') $('track').click()
     else if (e.key === ',' || e.key === '.') { setPlaying(false); go(spec.frame + (e.key === '.' ? 1 : -1)) }
   })
-  input('file').addEventListener('change', () => { const f = input('file').files?.[0]; if (f) void openFile(f); input('file').value = '' })
-  for (const n of ['dragover', 'dragleave', 'drop'] as const) addEventListener(n, e => { e.preventDefault(); $('view').classList.toggle('drop', n === 'dragover'); if (n === 'drop' && e.dataTransfer?.files[0]) void openFile(e.dataTransfer.files[0]) })
+  input('file').addEventListener('change', () => { const f = [...(input('file').files ?? [])]; if (f.length) void openFiles(f); input('file').value = '' })
+  for (const n of ['dragover', 'dragleave', 'drop'] as const) addEventListener(n, e => { e.preventDefault(); $('view').classList.toggle('drop', n === 'dragover'); if (n === 'drop' && e.dataTransfer?.files.length) void openFiles([...e.dataTransfer.files]) })
   input('sample').append(...SAMPLES.map(s => new Option(`例: ${s.name}`, s.id)))
   input('sample').addEventListener('change', () => void openSample(input('sample').value))
   const say = (s: string) => { $('msg').textContent = s }
@@ -342,54 +403,83 @@ function setupControls(): void {
   $('svgcopy').onclick = () => { if (figure) void copy(figure.svg, say) }
   $('speccopy').onclick = () => void copy($<HTMLTextAreaElement>('spec').value, s => { $('specmsg').textContent = s })
   $('apply').onclick = () => {
-    try { spec = normalizeSpec(JSON.parse($<HTMLTextAreaElement>('spec').value), t); picked = []; syncControls(); measurementsChanged(); $('specmsg').textContent = '反映しました。' }
-    catch (e) { $('specmsg').textContent = `反映できません: ${(e as Error).message}` }
+    void setSpec(() => JSON.parse($<HTMLTextAreaElement>('spec').value)).then(() => { $('specmsg').textContent = '反映しました。' }, e => { $('specmsg').textContent = `反映できません: ${(e as Error).message}` })
   }
   $('bench').onclick = () => void bench()
 }
 
 // ---- Loading
 
-function show(next: Trajectory, raw: object, label: string): void {
-  const sc = new Scene(next), sp = normalizeSpec(raw, next)
-  t = next; scene = sc; spec = sp; picked = []
-  seriesCache.clear(); rdfCache.clear(); setPlaying(false)
-  if (!(raw as any).view?.extent) Object.assign(spec.view, fit(t, scene.water.includes(1) && scene.water.includes(0) ? i => !scene.water[i] : undefined))
+let opening = 0
+/** Opens files in the workers, and shows them once the first picture is ready. False when another file was opened meanwhile. */
+async function open(files: { name: string; blob: Blob }[], specs: object[], label: string): Promise<boolean | { needsTopology: string }> {
+  const mine = ++opening
+  const o = await reader.ask('open', { files }, p => { if (mine === opening) $('info').textContent = `${label || '例'} のコマを数えています ${Math.round(p * 100)}%` })
+  if (mine !== opening) return false
+  if ('needsTopology' in o) return o
+  // Passes over the old file would only delay this one.
+  for (const s of seriesCache.values()) s.job.cancel()
+  const [next] = await Promise.all([Movie.start(reader, helpers, o), scanner.ask('open', { files })])
+  if (mine !== opening) return false
+  let sp: Spec | null = null, raw: any = {}
+  for (const s of specs) { try { sp = normalizeSpec(s, next.t); raw = s; break } catch (e) { if (s === specs.at(-1)) throw e } }
+  await next.load(sp!.frame)
+  if (mine !== opening) return false
+  movie = next; t = next.t; scene = next.scene; spec = sp!; wanted = spec.frame; picked = []
+  movie.show(spec.frame)
+  seriesCache.clear(); rdfCache.clear(); $('scan').textContent = ''; setPlaying(false)
+  const slab = scene.metal.includes(1)
+  // A surface is seen from the side, with the normal upwards, as in most papers.
+  if (slab && !raw.view?.rotation) spec.view.rotation = rot(0.35, 0.12, [1, 0, 0, 0, 0, 1, 0, -1, 0])
+  if (!raw.view?.extent) Object.assign(spec.view, fit(t, !slab && scene.water.includes(1) && scene.water.includes(0) ? i => !scene.water[i] : undefined))
   renderer.setScene(scene)
   renderer.depth = fit(t).extent * 2 + 20
-  $('info').textContent = `${label ? label + '、' : ''}${t.n.toLocaleString()} 原子、${t.frames.length.toLocaleString()} コマ` + (t.warnings.length ? `。注意: ${t.warnings.join(' ')}` : '')
+  $('info').textContent = `${label ? label + '、' : ''}${t.n.toLocaleString()} 原子、${movie.length.toLocaleString()} コマ` + (t.warnings.length ? `。注意: ${t.warnings.map(w => (WARN[w] ?? w).replace(/[。.]$/, '')).join('。')}` : '')
   syncControls(); measurementsChanged()
-  if (!playing) void drawFigure()
+  void drawFigure()
+  return true
+}
+const WARN: Record<string, string> = {
+  'Elements were guessed from the atom names.': '元素は原子名から推定しました。',
+  'The dump gives atom types but no elements. Open it together with the LAMMPS data file, or write the dump with an element column.': 'このdumpには元素がありません。LAMMPSのdataファイルと一緒に開くと色と結合が付きます。',
+}
+/** Replaces the spec after the same checks as a file gets, and once its frame is loaded. */
+async function setSpec(raw: () => unknown): Promise<void> {
+  const m = movie, next = normalizeSpec(raw(), t)
+  await m.load(next.frame)
+  if (m !== movie) return
+  spec = next; wanted = spec.frame; movie.show(spec.frame); picked = []; syncControls(); measurementsChanged()
 }
 async function openSample(id: string, restore?: object): Promise<void> {
   const s = SAMPLES.find(x => x.id === id) ?? SAMPLES[0]
   try {
     const r = await fetch(s.file)
     if (!r.ok) throw new Error(`${s.file}: ${r.status}`)
-    const next = parseAny(new Uint8Array(await r.arrayBuffer()))
-    sampleId = s.id; input('sample').value = s.id
-    try { show(next, restore ?? s.spec, '') } catch { show(next, s.spec, '') }
+    if ((await open([{ name: s.file, blob: await r.blob() }], restore ? [restore, s.spec] : [s.spec], '')) !== true) return
+    sampleId = s.id; input('sample').value = s.id; lone = null
     $('about').textContent = s.id === 'ala2'
       ? '例の軌跡は、この試作のためにOpenMMで計算した本物のMDです (Amber14、OBC2陰溶媒、300 K、1 ps間隔)。長さが足りないので、自由エネルギーの値は収束していません。'
       : '例の軌跡は、この試作のためにOpenMMで計算した本物のMDです (Amber14、TIP3P-FB水、PME、300 K NVT、1 ps間隔)。長さが足りないので、二面角の分布は収束していません。'
   } catch (e) { $('info').textContent = `例を読み込めませんでした: ${(e as Error).message}` }
 }
-async function openFile(f: File): Promise<void> {
-  const info = $('info')
+/** A trajectory that still waits for the file that names its atoms. */
+let lone: File | null = null
+async function openFiles(files: File[]): Promise<void> {
+  const info = $('info'), all = lone && files.length === 1 ? [lone, files[0]] : files, label = all.map(f => f.name).join(' + ')
   try {
-    info.textContent = `${f.name} を読み込み中`
-    const head = new Uint8Array(await f.slice(0, 8).arrayBuffer()), t0 = performance.now()
-    const whole = isPacked(head) || !/\.(ext)?xyz$/i.test(f.name)
-    const next = whole ? parseAny(new Uint8Array(await f.arrayBuffer()), f.name)
-      : await readXyz(chunks(f), (b, n) => { info.textContent = `${f.name} を読み込み中 ${Math.round((b / f.size) * 100)}%、${n.toLocaleString()} コマ` })
-    const s = (performance.now() - t0) / 1000
-    show(next, {}, f.name)
+    info.textContent = `${label} を読み込み中`
+    const t0 = performance.now(), r = await open(all.map(f => ({ name: f.name, blob: f })), [{}], label)
+    if (r === false) return
+    if (r !== true) {
+      lone = all[0]
+      info.textContent = `${r.needsTopology} には座標しか入っていません。続けて、原子の名前が分かるファイル (gro、pdb、psf、xyz、LAMMPSのdata) を開いてください。`
+      return
+    }
+    lone = null
     sampleId = ''; input('sample').selectedIndex = -1; $('about').textContent = ''
-    if (f.size > 5e6) info.textContent += `、${s.toFixed(1)} 秒で読み込み (${Math.round(f.size / 1e6 / s)} MB/秒)`
-  } catch (e) { info.textContent = `${f.name} を開けません: ${(e as Error).message}` }
-}
-async function* chunks(f: File): AsyncGenerator<Uint8Array> {
-  for (let o = 0; o < f.size; o += 16 << 20) { yield new Uint8Array(await f.slice(o, o + (16 << 20)).arrayBuffer()); await new Promise(r => setTimeout(r)) }
+    const size = all.reduce((a, f) => a + f.size, 0)
+    if (size > 5e6) info.textContent += `。${(size / 1e6).toFixed(0)} MB を ${((performance.now() - t0) / 1000).toFixed(1)} 秒で表示`
+  } catch (e) { lone = null; info.textContent = `${label} を開けません: ${(e as Error).message}` }
 }
 
 // ---- Speed test
@@ -399,7 +489,7 @@ async function bench(): Promise<object[]> {
   setPlaying(false); btn.disabled = true; body.replaceChildren(); $('result').hidden = false
   $('gpu').textContent = `${renderer.gpu}、${renderer.canvas.width} × ${renderer.canvas.height} 画素`
   try {
-    for (const m of [15, 26, 32, 47, 70]) {
+    for (const m of [15, 26, 47, 70]) {
       await new Promise(r => setTimeout(r, 30))
       const w = waterBox(m, 14), s = new Scene(w), v = { ...spec.view, ...fit(w), rotation: rot(0.6, 0.4), solvent: 'show' as const, atomScale: 1 }
       renderer.setScene(s); renderer.depth = v.extent * 2
@@ -421,7 +511,12 @@ function loop(): void {
     if (t) {
       const dt = 1000 / +input('speed').value
       if (playing && !shownAt) shownAt = now
-      if (playing && now - shownAt >= dt - 1) { const step = Math.max(1, Math.min(8, Math.floor((now - shownAt) / dt))); shownAt = now; go((spec.frame + step) % t.frames.length) }
+      if (playing) {
+        // Beyond the 60 pictures per second that a screen shows, playback skips frames. When reading cannot keep up, it slows down and skips none.
+        const step = Math.max(1, Math.round(1000 / 60 / dt)), next = (spec.frame + step) % movie.length
+        if (now - shownAt >= dt * step - 1 && movie.has(next)) { shownAt = now; wanted = next; land(next) }
+        movie.ahead(spec.frame, step)
+      }
       if (dirty) { dirty = false; renderer.draw(spec.frame, spec.view); overlay() }
     }
     requestAnimationFrame(tick)
@@ -439,5 +534,5 @@ try {
   hot?.snapshot(() => (sampleId ? { sampleId, spec } : {}))
   if (hot?.ready) hot.ready(start); else start(hot?.data)
   // For scripts and AI agents: read the state, change it with the same checks as the JSON box, and run the speed test.
-  Object.assign(window, { dihedra: { get spec() { return spec }, set spec(s: unknown) { spec = normalizeSpec(s, t); syncControls(); measurementsChanged() }, get figure() { return figure }, bench } })
+  Object.assign(window, { dihedra: { get spec() { return spec }, set spec(s: unknown) { void setSpec(() => s) }, setSpec: (s: unknown) => setSpec(() => s), get movie() { return movie }, openFiles, get figure() { return figure }, bench } })
 } catch (e) { $('info').textContent = `起動できません: ${(e as Error).message}` }

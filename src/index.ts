@@ -6,7 +6,7 @@ export { fromBlob, fromBytes, type ByteSource, type Progress } from './read/byte
 export type { Topology } from './read/topology.ts'
 export { series, value, kindOf } from './core/measure.ts'
 export { summary, density, freeEnergy } from './core/stats.ts'
-export { rdf } from './core/rdf.ts'
+export { rdf, rdfFrom } from './core/rdf.ts'
 export { findBonds } from './core/bonds.ts'
 export { atomTable, describe, measureAll, parseAtoms, topology } from './inspect.ts'
 export { normalizeSpec, type Spec } from './spec.ts'

@@ -4,7 +4,7 @@ Click atoms in a molecular dynamics trajectory, and get the publication figure o
 
 > Early prototype. The name, the file format and the API may still change.
 
-1. Open a trajectory (`.xyz`, extended XYZ or `.pdb`), or a single structure.
+1. Open a trajectory or a single structure. See [what it reads](#files).
 2. Click 2, 3 or 4 atoms to track a distance, an angle or a dihedral over all frames.
 3. Click a point in the time series or a basin in the free-energy map to see that moment in 3D.
 4. Read the current value next to each measurement in 3D. `"values": false` in the view, or the 数値 box, leaves only the names.
@@ -40,6 +40,31 @@ node cli/dihedra.ts figure examples/ala2.dtrj examples/ramachandran.json -o figu
 
 Atom indices are 0-based, as in ASE.
 
+## Files
+
+| Format | Read | Atoms come from |
+| --- | --- | --- |
+| XTC, TRR (GROMACS), DCD (CHARMM, NAMD, LAMMPS) | frame by frame | a second file: GRO, PDB, PSF, XYZ or a LAMMPS data file |
+| LAMMPS text dump | frame by frame | its `element` column, or a LAMMPS data file |
+| XYZ, extended XYZ, GRO, VASP XDATCAR, POSCAR and CONTCAR | frame by frame | the file |
+| PDB, DTRJ | at once | the file |
+
+Choose both files together, or drop them on the page together. Frames are read when they are needed, so a trajectory can be larger than memory. Reading, bond search and passes over all frames run in the background.
+
+LAMMPS dumps are sorted by atom id, and their lengths are taken as Å (units `real` or `metal`). Elements in a GRO file are guessed from the atom names. The time in a DCD is not used, because programs write it in different units.
+
+```ts
+import { frames } from 'dihedra'
+import { openFile } from 'dihedra/node'
+
+const source = await openFile('run.xtc', 'system.gro')
+for await (const { index, pos, cell, time } of frames(source, { step: 10 })) { /* one frame in memory */ }
+```
+
+## Surfaces
+
+Metal atoms that form a slab or a particle (13 or more bonded together) are drawn as touching balls, without bonds among them. Bonds to an adsorbate are kept. The first view is from the side, with z upwards.
+
 ## What the numbers mean
 
 - Distances, angles and dihedrals follow the chain of atoms you picked, using the nearest periodic image at every step. This is exact for skewed cells too. For two atoms that are not in one molecule, the distance is the one to the nearest copy.
@@ -51,9 +76,15 @@ Atom indices are 0-based, as in ASE.
 
 ## Limits
 
-- No XTC, DCD or TRR yet. The number and order of atoms must stay the same in every frame.
-- All frames are held in memory, at 12 bytes per atom and frame.
-- Bonds come from distances and are searched for up to 60,000 atoms. Larger systems are drawn as spheres.
+- The number and order of atoms must stay the same in every frame.
+- NetCDF and HDF5 trajectories cannot be read, nor compressed or binary LAMMPS dumps.
+- Bonds come from distances, are found again in every frame, and are searched for up to 1.5 million atoms. Larger systems are drawn as spheres.
+- The structure panel of a figure takes at most 6,000 visible atoms.
+- The command line still reads only XYZ, PDB and DTRJ.
+
+## WebAssembly
+
+Two loops are compiled from C: finding bonds and unpacking XTC. The result is in the repository, so no compiler is needed. Each has a TypeScript twin with identical results for pages that forbid WebAssembly. After changing `wasm/kernels.c`, run `node wasm/build.mjs` (needs clang and wasm-ld).
 
 ## Examples
 
