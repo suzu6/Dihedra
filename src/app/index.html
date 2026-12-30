@@ -49,6 +49,7 @@
         <label class="field ads-ok">面 <select id="ads-sides"><option value="both">近い方の面</option><option value="top">上の面だけ</option><option value="bottom">下の面だけ</option></select></label>
         <span class="field ads-ok"><label for="ads-cutoff">しきい値</label> <input id="ads-cutoff" type="number" min="0.5" max="30" step="0.1"> Å <button id="ads-auto">自動</button></span>
         <label class="field ads-ok">平均の開始 <input id="ads-start" type="number" min="0" step="any"> <span id="ads-unit"></span></label>
+        <label class="field ads-ok">高さの測り方 <select id="ads-height"><option value="auto">自動</option><option value="plane">平均面から</option><option value="nearest">最も近い表面原子から</option></select></label>
         <label class="field ads-ok">傾きの軸 <select id="ads-axis"><option value="auto">自動</option><option value="long">長軸</option><option value="normal">分子面の法線</option></select></label>
       </div>
       <p id="ads-note"></p>
@@ -57,7 +58,7 @@
         <div id="ads-time"></div>
         <p id="ads-help"></p>
         <div id="ads-pair">
-          <div><h2 class="bar">高さごとの密度<small>山が吸着層</small></h2><div id="ads-density"></div></div>
+          <div><h2 class="bar"><span id="ads-by">高さごとの密度</span><small>山が吸着層</small></h2><div id="ads-density"></div></div>
           <div><h2 class="bar">吸着した分子の傾き<small>破線はでたらめな向き</small></h2><div id="ads-tilt"></div></div>
         </div>
       </div>

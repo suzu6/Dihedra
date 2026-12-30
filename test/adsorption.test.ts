@@ -121,6 +121,78 @@ test('systems without a free surface are refused with a reason', async () => {
   await assert.rejects(run(traj([frame([{ h: 1 }], [N * A, 0, 0, 0, N * A, 0, 0, 0, 5])], [N * A, 0, 0, 0, N * A, 0, 0, 0, 5]), { surface: { elements: ['Au'] } }), /fill the cell/)
 })
 
+/**
+ * Gold in rows along y. Each entry of `rows` says how many layers that row has more than the lowest one, and `drop` lowers the next copy of the cell,
+ * so that [0,0,0,0,0,-1,-1,-1,-1,-1] with drop 2 is an endless staircase. The lower face is the mirror image, or flat.
+ */
+const H = 2.4
+type On = { row: number; h: number; side?: 1 | -1; tilt?: number }
+function steps(rows: number[], drop: number, on: On[], shift = [0, 0, 0], lean = [0, 0], symbols = ['C', 'O', 'O']): Trajectory {
+  const cell = [rows.length * A, 0, -drop * H, 0, N * A, 0, lean[0], lean[1], 45], p: number[] = [], kinds: string[] = [], add = (e: string, ...x: number[]) => { p.push(...x); kinds.push(e) }
+  rows.forEach((r, i) => { for (let k = -2; k <= (drop ? 0 : r); k++) for (let j = 0; j < N; j++) add('Au', i * A, j * A, (drop ? r + k : k) * H) })
+  on.forEach(({ row, h, side = 1, tilt = 90 }, k) => {
+    const c = [row * A, (k % N) * A, side > 0 ? rows[row] * H + h : ((drop ? rows[row] : 0) - 2) * H - h], d = [0, 1.16 * Math.sin(rad(tilt)), side * 1.16 * Math.cos(rad(tilt))]
+    symbols.forEach((e, q) => add(e, ...c.map((x, a) => x + [0, 1, -1][q] * d[a])))
+  })
+  const v = [cell.slice(0, 3), cell.slice(3, 6), cell.slice(6, 9)], n = kinds.length
+  // Move all atoms, then shift each one by some cell vectors on its own.
+  for (let i = 0; i < n; i++) for (let a = 0; a < 3; a++) p[3 * i + a] += shift[a] + v[0][a] * ((i % 3) - 1) + v[1][a] * (i % 2) - v[2][a] * (i % 2)
+  return { n, symbols: kinds, frames: [Float32Array.from(p)], cells: [{ m: Float64Array.from(cell), pbc: [true, true, true] }], warnings: [] }
+}
+const TERRACE = [1, 1, 1, 1, 1, 0, 0, 0, 0, 0], STAIR = [0, 0, 0, 0, 0, -1, -1, -1, -1, -1]
+const carbons = (t: Trajectory) => t.symbols.flatMap((s, i) => (s === 'C' ? [i] : []))
+
+test('steps: molecules at the same distance from both terraces get the same height, in any cell', async () => {
+  // Each sits right above an atom in the middle of a terrace, so the distance is known.
+  const on: On[] = [{ row: 2, h: 3.2 }, { row: 7, h: 3.2 }, { row: 2, h: 3.4, side: -1 }]
+  for (const [rows, drop] of [[TERRACE, 0], [STAIR, 2]] as const) for (const lean of [[0, 0], [5, -4]]) for (const z of [7.7, 31]) {
+    const t = steps(rows, drop, on, [3, 1, z], lean), a = await run(t, { track: carbons(t), cutoff: 5 })
+    assert.equal(a.method, 'nearest')
+    a.tracks.forEach((k, i) => close(k.height[0], on[i].h, 1e-3, `drop ${drop} z ${z}`))
+    assert.equal(adsorbed(a).mean, 3)
+    assert.equal(adsorbed(await run(t, { sides: 'top', cutoff: 5 })).mean, 2)
+  }
+  // One plane is wrong by the height of the step. It is still there on request, with a warning.
+  const t = steps(TERRACE, 0, on), a = await run(t, { track: carbons(t), cutoff: 5, height: 'plane' })
+  close(a.tracks[1].height[0], 3.2 - H, 1e-3)
+  assert.match(a.notes.join(), /not flat: \d+%/)
+})
+
+test('steps: the tilt is measured from the surface below the molecule', async () => {
+  // The terraces of the staircase lean by 18° against the mean surface.
+  const t = steps(STAIR, 2, [{ row: 2, h: 3.2, tilt: 32 }, { row: 7, h: 3.2, tilt: 32 }]), q = adsorbed(await run(t, { surface: { elements: ['Au'] }, cutoff: 5 })).tilt!
+  assert.equal(q.filter(v => v > 0).length, 1)
+  assert.ok(q[6] > 0)
+})
+
+test('steps: an even gas has the same density at every distance, because it is divided by the space that is there', async () => {
+  let s = 1
+  const rnd = () => ((s = (s * 48271) % 2147483647) / 2147483647)
+  for (const [rows, drop, sides] of [[TERRACE, 0, 'both'], [STAIR, 2, 'top']] as const) {
+    const t = steps(rows, drop, Array.from({ length: 300 }, () => ({ row: 0, h: 0 })), [0, 0, 0], [5, -4], ['He']), m = t.cells[0]!.m, gold = 3 * t.symbols.lastIndexOf('Au') + 3
+    const fs = Array.from({ length: 401 }, (_, f) => {
+      const p = t.frames[0].slice()
+      // A lattice in the first frame, where atoms that overlap would count as bonded, and random places afterwards.
+      for (let k = 0; k < 300; k++) { const x = f ? [rnd(), rnd(), rnd()] : [(k % 10) / 10, (Math.floor(k / 10) % 5) / 5, (Math.floor(k / 50) + 0.5) / 6]; for (let a = 0; a < 3; a++) p[gold + 3 * k + a] = x[0] * m[a] + x[1] * m[3 + a] + x[2] * m[6 + a] }
+      return p
+    })
+    const a = await run({ ...t, frames: fs, cells: fs.map(() => t.cells[0]) }, { surface: { elements: ['Au'] }, start: 1, sides }), want = 300 / ((m[0] * m[4] * m[8] + m[2] * -m[4] * m[6]) / 1000)
+    for (let z = 3; z < 12; z += 1) close(a.density[0].rho.slice(Math.round((z - a.low) * 10), Math.round((z + 1 - a.low) * 10)).reduce((x, y) => x + y, 0) / 10 / want, 1, 0.05, `${sides} ${z} Å`)
+  }
+})
+
+test('the figure of an uneven surface names the distance it shows, and a plane that was asked for is marked in the panels', () => {
+  const t = steps(TERRACE, 0, [{ row: 2, h: 3.2 }, { row: 7, h: 3.2 }]), make = (height: string) => buildFigure(t, normalizeSpec({ adsorption: { height, cutoff: 5 } }, t))
+  const auto = make('auto'), plane = make('plane')
+  assert.deepEqual(auto.notes, [])
+  assert.ok(auto.svg.includes('Distance to surface (Å)') && !auto.svg.includes('Height (Å)') && !auto.svg.includes('not reliable'))
+  assert.match(auto.caption, /nearest atom of the surface .*not flat: \d+% of its area/)
+  assert.equal(plane.svg.split('Uneven surface: not reliable').length, 5)
+  assert.match(plane.caption, /not reliable/)
+  assert.match(plane.notes.join(), /not flat/)
+  for (const f of [auto, plane]) assert.doesNotMatch(f.svg, /NaN|Infinity|undefined/)
+})
+
 const scene = () => traj([frame([{ h: 9 }, { h: 3.2 }], box), frame([{ h: 3.1, tilt: 80 }, { h: 3.2, side: -1 }], box), frame([{ h: 3.3 }, { h: 3.2 }], box)], box)
 
 test('the figure draws all adsorption panels, finite, and says how the numbers were made', () => {
@@ -145,6 +217,7 @@ test('bad adsorption settings are refused', () => {
   bad({ surface: 'gold' }, /adsorption\.surface/)
   bad({ cutoff: -1 }, /cutoff/)
   bad({ start: 3 }, /start/)
+  bad({ height: 'mean' }, /height/)
   bad({ track: [0, 1, 2, 3] }, /at most 3/)
   bad({ axis: { from: [0], to: [] } }, /empty/)
 })

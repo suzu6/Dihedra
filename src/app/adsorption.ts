@@ -1,5 +1,5 @@
 import type { Trajectory } from '../core/types.ts'
-import { ADSORPTION_DEFAULTS, adsorbed, type Adsorbed, type Adsorption, type AdsorptionOptions, type Plan } from '../core/adsorption.ts'
+import { ADSORPTION_DEFAULTS, adsorbed, FLAT, type Adsorbed, type Adsorption, type AdsorptionOptions, type Plan } from '../core/adsorption.ts'
 import { cellWidths, invert } from '../core/cell.ts'
 import { coveragePlot, densityPlot, heightMap, tiltPlot, trackColor } from '../figure/adsorption.ts'
 import { timeAxis } from '../figure/figure.ts'
@@ -16,6 +16,10 @@ const JA: [RegExp, string][] = [
   [/Every atom belongs/, 'すべての原子が表面とみなされました。最初のコマで分子が表面と結合しているなら、表面の元素を選んでください。'],
   [/fill the cell/, '表面の原子がセル全体を埋めていて、分子が吸着する面がありません。'],
   [/unit cell/, '吸着の解析にはセルの情報が必要です。このファイルか一部のコマにありません。'],
+  [/not flat: (\d+)%/, '表面が平らではありません(面積の $1% が基準の平面から 1 Å 以上ずれています)。この高さ、密度、吸着数、傾きは信頼できません。「最も近い表面原子から」で測ってください。'],
+  [/spreads by ([\d.]+) Å/, '基準の層が平均面のまわりに $1 Å 広がっているため、高さも同じ程度に不確かです。「最も近い表面原子から」なら表面の形に沿って測れます。'],
+  [/changes its shape/, '計算の途中で表面の形が変わっています。距離は毎コマの形に沿いますが、密度は最初のコマの形で割っています。'],
+  [/(\d+) atoms that stick out/, '外側に出ている原子 $1 個も表面とみなしています。吸着した分子なら、表面の元素を選んでください。'],
   [/(\d+) surface atoms stick out/, '基準の層より外側に、表面とみなした原子が $1 個あります。吸着した分子なら、表面の元素を選んでください。'],
 ]
 export const adsorptionMessage = (m: string): string => { for (const [r, s] of JA) { const k = r.exec(m); if (k) return s.replace('$1', k[1] ?? '') } return m }
@@ -49,6 +53,7 @@ export class AdsorptionView {
     })
     input('ads-species').addEventListener('change', () => { o().species = input('ads-species').value; if (typeof o().axis === 'object') o().axis = 'auto'; change() })
     input('ads-sides').addEventListener('change', () => { o().sides = input('ads-sides').value as AdsorptionOptions['sides']; change() })
+    input('ads-height').addEventListener('change', () => { o().height = input('ads-height').value as 'auto'; change() })
     input('ads-axis').addEventListener('change', () => { o().axis = input('ads-axis').value as 'auto'; change() })
     input('ads-cutoff').addEventListener('change', () => { const v = +input('ads-cutoff').value; o().cutoff = v >= 0.5 && v <= 30 ? Math.round(v * 10) / 10 : 'auto'; this.draw(); h.changed() })
     $('ads-auto').onclick = () => { o().cutoff = 'auto'; this.draw(); h.changed() }
@@ -125,6 +130,7 @@ export class AdsorptionView {
     input('ads-species').replaceChildren(...p.species.map(s => new Option(`${s.formula} ${s.ids.length}個`, s.formula)))
     input('ads-species').value = o.species ?? p.species[0].formula
     input('ads-sides').value = o.sides
+    input('ads-height').value = o.height
     if (typeof o.axis === 'string') input('ads-axis').value = o.axis; else input('ads-axis').selectedIndex = -1
     input('ads-start').value = String(+(o.start * (this.h.spec().time?.perFrame ?? 1)).toPrecision(8))
     $('ads-unit').textContent = this.h.spec().time?.unit ?? 'コマ目'
@@ -146,12 +152,14 @@ export class AdsorptionView {
     this.plots = [heightMap({ x, y: 10, w, h: 200 }, a, q, ax, FS, PAPER, true), coveragePlot({ x, y: 232, w, h: 90 }, a, q, ax, FS, PAPER)]
     svg('ads-time', W, 366, '高さの分布と吸着数の時間変化。クリックでその時刻へ', this.plots.map(p => p.svg).join('') + '<path id="ads-cur" stroke="#101418" stroke-width="1.5"/>')
     const D = $('ads-density').clientWidth, box = { x: 58, y: 14, w: D - 74, h: 150 }
+    $('ads-by').textContent = a.method === 'nearest' ? '表面からの距離ごとの密度' : '高さごとの密度'
     svg('ads-density', D, 210, '高さごとの密度', densityPlot(box, a, q, FS, PAPER).svg)
     if (q.tilt) svg('ads-tilt', D, 210, '吸着した分子の傾き', tiltPlot(box, a, q, FS, PAPER).svg)
     else { const p = document.createElement('p'); p.className = 'empty'; p.textContent = a.tilt ? '吸着した分子がないため、傾きは出せません。' : `${a.species} には、はっきりした軸がありません。`; $('ads-tilt').replaceChildren(p) }
     input('ads-cutoff').value = q.cutoff.toFixed(1)
     input('ads-auto').disabled = q.auto
-    $('ads-help').textContent = `破線の ${q.cutoff.toFixed(1)} Å より近い分子を「吸着」と数えます${q.auto ? '。この値は密度の1つ目の山が終わる所から自動で決めています' : ''}。平均 ${q.mean.toFixed(1)} 個、面 1 nm² あたり ${q.coverage.toPrecision(3)} 個。しきい値を 0.5 Å 動かすと平均は ${q.range.map(v => v.toFixed(1)).join('〜')} 個に変わります。`
+    const how = a.method === 'plane' ? (a.uneven >= 0.01 && a.uneven <= FLAT ? `面積の ${(100 * a.uneven).toFixed(0)}% は基準の平面から 1 Å 以上ずれていて、そこの高さは正確ではありません。` : '') : a.uneven > FLAT ? `この表面は面積の ${(100 * a.uneven).toFixed(0)}% が平面から 1 Å 以上ずれているため、高さの代わりに最も近い表面原子までの距離で測っています。` : '高さの代わりに、最も近い表面原子までの距離で測っています。'
+    $('ads-help').textContent = `${how}破線の ${q.cutoff.toFixed(1)} Å より近い分子を「吸着」と数えます${q.auto ? '。この値は密度の1つ目の山が終わる所から自動で決めています' : ''}。平均 ${q.mean.toFixed(1)} 個、面 1 nm² あたり ${q.coverage.toPrecision(3)} 個。${a.method === 'nearest' ? '面積はセルの断面積で、段差の分は含みません。' : ''}しきい値を 0.5 Å 動かすと平均は ${q.range.map(v => v.toFixed(1)).join('〜')} 個に変わります。`
     this.cursor()
   }
   /** Moves the time marker. Cheap enough for every frame of playback. */

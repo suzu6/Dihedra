@@ -76,6 +76,7 @@ export function normalizeSpec(raw: unknown, t: Trajectory): Spec {
       sides: pick(a.sides, D.sides, ['both', 'top', 'bottom'], 'adsorption.sides'),
       cutoff: a.cutoff === undefined || a.cutoff === 'auto' ? 'auto' : +(Math.round(num(a.cutoff, 5, 0.5, 30, 'adsorption.cutoff') / DZ) * DZ).toFixed(1),
       axis: typeof X === 'object' ? { from: local(X.from, 'adsorption.axis.from'), to: local(X.to, 'adsorption.axis.to') } : pick<'auto' | 'long' | 'normal'>(X, 'auto', ['auto', 'long', 'normal'], 'adsorption.axis'),
+      height: pick(a.height, D.height, ['auto', 'plane', 'nearest'], 'adsorption.height'),
       start: Math.round(num(a.start, 0, 0, t.frames.length - 1, 'adsorption.start')),
       track: list(a.track ?? [], 'adsorption.track', x => Number.isInteger(x) && x >= 0 && x < t.n, `at most ${MAX_TRACKS} atoms`, MAX_TRACKS),
     }
