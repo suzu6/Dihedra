@@ -25,6 +25,7 @@ const KIND = { distance: '距離', angle: '角度', dihedral: '二面角' }
 const SAMPLES: { id: string; name: string; file: string; spec: object }[] = [
   { id: 'ala2', name: 'アラニンジペプチド', file: 'examples/ala2.dtrj', spec: { time: { perFrame: 1, unit: 'ps' }, measurements: [{ label: 'φ', atoms: [4, 6, 8, 14] }, { label: 'ψ', atoms: [6, 8, 14, 16] }], view: { rotation: rot(-0.5, 0.35), extent: 5 } } },
   { id: 'co2-graphene', name: 'グラフェンに吸着するCO2', file: 'examples/co2-graphene.dtrj', spec: { frame: 200, time: { perFrame: 5, unit: 'ps' }, adsorption: { start: 60, track: [896] }, view: { rotation: [1, 0, 0, 0, 0, 1, 0, -1, 0], extent: 20 } } },
+  { id: 'cu-co', name: '段差のある銅に吸着するCO', file: 'examples/cu-co.dtrj', spec: { frame: 500, time: { perFrame: 0.04, unit: 'ps' }, adsorption: { species: 'CO', sides: 'top', start: 375, track: [446, 452] }, view: { rotation: [0, 1, 0, 0, 0, 1, 1, 0, 0], extent: 17 } } },
   { id: 'ala2-water', name: 'アラニンジペプチド 水中', file: 'examples/ala2-water.dtrj', spec: { time: { perFrame: 1, unit: 'ps' }, measurements: [{ label: 'φ', atoms: [4, 6, 8, 14] }, { label: 'ψ', atoms: [6, 8, 14, 16] }], view: { rotation: rot(-0.5, 0.35), solvent: 'thin' }, figure: { panels: ['structure', 'timeseries', 'distribution', 'rdf'] } } },
 ]
 
@@ -455,6 +456,7 @@ async function openSample(id: string, restore?: object): Promise<void> {
     if ((await open([{ name: s.file, blob: await r.blob() }], restore ? [restore, s.spec] : [s.spec], '')) !== true) return
     sampleId = s.id; input('sample').value = s.id; lone = null
     $('about').textContent = s.id === 'co2-graphene' ? '例の軌跡は、この試作のためにOpenMMで計算した本物のMDです (二層グラフェンの両面にCO2 120分子、300 K NVT、5 ps間隔)。力場は CO2 が TraPPE、炭素が Steele のLennard-JonesとOPLS-AAです。すべての分子を気相に置いて始めたので、はじめの部分は平衡ではなく吸着の途中です。温度と量は図の作りやすさで選んだもので、実験との比較はしていません。'
+      : s.id === 'cu-co' ? '例の軌跡は、機械学習ポテンシャル MACE-MP-0a small で計算したMDです (段差のあるCu(111)にCO 20分子、300 K、20 ps、40 fs間隔)。すべてのCOを気相に置いて始めたので、全体が吸着の途中で、平衡ではありません。このモデルはCOを強く吸着させすぎるので、吸着量、離れる頻度、付く場所の割合は、実際の値として使えません。分散力の補正はなく、実験との比較もしていません。'
       : s.id === 'ala2' ? '例の軌跡は、この試作のためにOpenMMで計算した本物のMDです (Amber14、OBC2陰溶媒、300 K、1 ps間隔)。長さが足りないので、自由エネルギーの値は収束していません。'
       : '例の軌跡は、この試作のためにOpenMMで計算した本物のMDです (Amber14、TIP3P-FB水、PME、300 K NVT、1 ps間隔)。長さが足りないので、二面角の分布は収束していません。'
   } catch (e) { $('info').textContent = `例を読み込めませんでした: ${(e as Error).message}` }
