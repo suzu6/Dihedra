@@ -10,6 +10,10 @@ Click atoms in a molecular dynamics trajectory, and get the publication figure o
 4. Read the current value next to each measurement in 3D. `"values": false` in the view, or the 数値 box, leaves only the names.
 5. Export the structure, time series, distributions, free-energy map and g(r) as one SVG or 600 dpi PNG, at the printed width of a journal column.
 
+## Only the molecule
+
+The button 分子だけ表示 hides the plots and the figure, and the molecule fills the window with its playback controls. An address opens an example like that at once: `viewer.html#co2-graphene-3d`. Without `-3d` the plots are there. The same address works in an `<iframe>` on another page.
+
 ## Molecules on a surface
 
 Open a slab with molecules on it, and the surface is found on its own: the atoms bonded into an endless sheet or solid. The page then shows, and the figure can contain:

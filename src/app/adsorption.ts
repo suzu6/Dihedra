@@ -148,6 +148,8 @@ export class AdsorptionView {
       return
     }
     const q = (this.shown = adsorbed(a, s.adsorption.cutoff)), svg = (id: string, w: number, h: number, name: string, body: string) => { $(id).innerHTML = `<svg viewBox="0 0 ${w} ${h}" height="${h}" role="img" aria-label="${name}" font-family="inherit">${body}</svg>` }
+    // Hidden while the page shows only the molecule.
+    if (!$('ads-time').clientWidth) return
     const W = $('ads-time').clientWidth, x = 58, w = W - 58 - 56, ax = timeAxis(s, a.frames)
     this.plots = [heightMap({ x, y: 10, w, h: 200 }, a, q, ax, FS, PAPER, true), coveragePlot({ x, y: 232, w, h: 90 }, a, q, ax, FS, PAPER)]
     svg('ads-time', W, 366, '高さの分布と吸着数の時間変化。クリックでその時刻へ', this.plots.map(p => p.svg).join('') + '<path id="ads-cur" stroke="#101418" stroke-width="1.5"/>')
