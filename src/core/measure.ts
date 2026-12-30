@@ -42,10 +42,15 @@ export function value(p: number[][]): number {
   return Math.atan2(norm(b2) * dot(b1, n2), dot(n1, n2)) * DEG
 }
 
+/** Refuses a measurement that is not 2 to 4 atoms of a system of n. */
+export function checkAtoms(m: Measurement, n: number): void {
+  kindOf(m)
+  for (const i of m.atoms) if (!Number.isInteger(i) || i < 0 || i >= n) throw new Error(`Atom ${i} is out of range 0…${n - 1}.`)
+}
+
 /** The measurement at every frame. */
 export function series(t: Trajectory, m: Measurement): Float64Array {
-  kindOf(m)
-  for (const i of m.atoms) if (!Number.isInteger(i) || i < 0 || i >= t.n) throw new Error(`Atom ${i} is out of range 0…${t.n - 1}.`)
+  checkAtoms(m, t.n)
   const out = new Float64Array(t.frames.length)
   let cell: Cell | null | undefined
   let mi: MinImage = () => {}
