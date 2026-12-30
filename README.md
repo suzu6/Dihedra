@@ -50,6 +50,7 @@ Needs Node 22.18 or later.
 npm ci
 npm run dev      # http://127.0.0.1:5178, a page of live examples; the viewer is at /viewer.html
 npm test
+npm run build && npm run test:browser   # the pages in headless Chromium; first: npx playwright install chromium
 npm run bench    # reading and analysis speed on this machine
 ```
 
