@@ -15,6 +15,7 @@
     ".": "./src/index.ts",
     "./node": "./src/node.ts",
     "./viewer": "./src/viewer/viewer.ts",
+    "./meshes": "./src/viewer/meshes.ts",
     "./workers": "./src/viewer/workers.ts",
     "./worker": "./src/viewer/worker.ts"
   },

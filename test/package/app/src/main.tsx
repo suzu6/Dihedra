@@ -2,6 +2,7 @@ import { StrictMode, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { fromArrays, openFiles } from 'dihedra'
 import { direction, Viewer } from 'dihedra/viewer'
+import { isosurface, meshes, readCube, tube } from 'dihedra/meshes'
 import { openInWorkers } from 'dihedra/workers'
 import { Molecule } from './Molecule'
 
@@ -23,6 +24,6 @@ function App() {
 createRoot(document.getElementById('app')!).render(<StrictMode><App /></StrictMode>)
 
 const worker = () => new Worker(new URL('dihedra/worker', import.meta.url), { type: 'module' })
-const kit = { Viewer, direction, fromArrays, openFiles, openInWorkers, water, worker }
+const kit = { Viewer, direction, fromArrays, openFiles, openInWorkers, water, worker, isosurface, meshes, readCube, tube }
 export type Kit = typeof kit
 Object.assign(window, { kit })

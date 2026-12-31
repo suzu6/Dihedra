@@ -2,5 +2,5 @@
   "extends": "./tsconfig.json",
   "compilerOptions": { "noEmit": false, "rewriteRelativeImportExtensions": true, "declaration": true, "target": "ES2022", "rootDir": ".", "outDir": "build/npm/lib" },
   "include": [],
-  "files": ["src/index.ts", "src/node.ts", "src/viewer/viewer.ts", "src/viewer/workers.ts", "cli/dihedra.ts"]
+  "files": ["src/index.ts", "src/node.ts", "src/viewer/viewer.ts", "src/viewer/workers.ts", "src/viewer/meshes.ts", "cli/dihedra.ts"]
 }

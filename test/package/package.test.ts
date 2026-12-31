@@ -39,6 +39,7 @@ test('the package stays small', async t => {
     ['viewer', "export { Viewer } from 'dihedra/viewer'", 24e3],
     ['viewer and workers', "export { Viewer } from 'dihedra/viewer'; export { openInWorkers } from 'dihedra/workers'", 25e3],
     ['viewer and arrays', "export { Viewer } from 'dihedra/viewer'; export { fromArrays } from 'dihedra'", 25e3],
+    ['viewer and meshes', "export { Viewer } from 'dihedra/viewer'; export * from 'dihedra/meshes'", 27e3],
     ['worker', "import 'dihedra/worker'", 34e3],
   ] as const) {
     const r = await build({ stdin: { contents: code, resolveDir: dir }, bundle: true, minify: true, format: 'esm', write: false, logLevel: 'silent' }), size = gzipSync(r.outputFiles[0].contents).length
@@ -160,6 +161,42 @@ test('size, gloss and light change what is drawn', async () => {
   await set({ gloss: 0 }); const lit = await colour(...place)
   await set({ light: { direct: 0.2 } }); assert.ok(sum(await colour(...place)) < sum(lit) - 60)
   await set({ light: { direct: 1, color: '#00ff00' } }); assert.ok((await colour(...place))[0] < lit[0] - 40)
+  assert.deepEqual(await seen(), [])
+})
+
+test('surfaces are drawn in front of, behind and through each other', async () => {
+  await fresh({ view: { background: '#ffffff', solvent: 'show' } })
+  // Balls of 0.8 Å: one 1.5 Å in front of the oxygen, one behind it, and a line that crosses the picture below.
+  await page.evaluate(() => {
+    const { isosurface, meshes, tube } = window.kit, n = 31, values = new Float32Array(n ** 3)
+    for (let i = 0, o = 0; i < n; i++) for (let j = 0; j < n; j++) for (let k = 0; k < n; k++) values[o++] = 1 - Math.hypot(i - 15, j - 15, k - 15) / 10
+    const ball = (z: number) => isosurface({ origin: [-1.5, -1.5, z - 1.5], steps: [0.1, 0, 0, 0, 0.1, 0, 0, 0, 0.1], size: [n, n, n], values }, 0.2)
+    Object.assign(window, { put: (front: number, back: number) => window.v.set({ meshes: meshes([{ ...ball(1.5), color: '#0000ff', opacity: front }, { ...ball(-1.5), color: '#00ff00', opacity: back }, { ...tube([-9, -1.5, 0, 9, -1.5, 0], 0.2), color: '#ff00ff' }]) }) })
+  })
+  const put = (front: number, back: number) => page.evaluate(([f, b]) => (window as never as { put(f: number, b: number): void }).put(f, b), [front, back]), near = [0.5 + 0.6 / 7.5, 0.5 + 0.35 / 5] as const
+  await put(1, 1)
+  const [r, g, b] = await colour(0.5, 0.5)
+  assert.ok(b > 80 && r < b / 2 && g < b / 2, 'a solid surface covers what is behind it')
+  const line = await colour(0.1, 0.5 + 1.5 / 5)
+  assert.ok(line[0] > 100 && line[1] < line[0] / 2 && line[2] > 100, `the line is ${line}`)
+  await put(0.5, 0.5)
+  const [r2, , b2] = await colour(0.5, 0.5)
+  assert.ok(r2 > r + 40 && b2 > 60, 'red oxygen shows through')
+  const both = await colour(...near)
+  await put(0.5, 0)
+  const front = await colour(...near)
+  assert.ok(both[0] < front[0] - 20 && both[1] > both[0] + 10, `behind the front ball is the green one: ${both}, ${front}`)
+  // From the other side the green ball is in front, and the sorting follows.
+  await put(1, 0.5)
+  await page.evaluate(() => window.v.set({ view: { rotation: window.kit.direction(180, 0) } }))
+  const back = await colour(0.5, 0.5)
+  await put(1, 1)
+  const wall = await colour(0.5, 0.5)
+  assert.ok(back[0] > wall[0] + 25 && back[1] > back[2] + 20, `the oxygen is seen through green: ${back}, ${wall}`)
+  // fit() makes room for the line, and another system starts without surfaces.
+  assert.ok(await page.evaluate(() => { window.v.fit(); return window.v.view.extent > 9 }))
+  await page.evaluate(async () => { await window.v.load(window.kit.water, { view: { center: [0, 0, 0], extent: 2.5 } }) })
+  assert.deepEqual(await colour(0.1, 0.5 + 1.5 / 5), [255, 255, 255])
   assert.deepEqual(await seen(), [])
 })
 

@@ -1,3 +1,5 @@
+import type { Surface } from '../core/isosurface.ts'
+
 /** What the shaders of atoms, bonds and meshes have in common: the camera and the light. */
 export const COMMON = `#version 300 es
 precision highp float;
@@ -33,6 +35,12 @@ export function shine(gl: WebGL2RenderingContext, p: Prog, { gloss, light: { dir
   gl.uniform1f(p.u('uPow'), 12 * 2 ** (gloss / 0.3)); gl.uniform3fv(p.u('uAmbient'), Array(3).fill(0.42 * ambient))
   gl.uniform3fv(p.u('uDirect'), times(0.68)); gl.uniform3fv(p.u('uShine'), times((0.28 * gloss) / 0.3))
 }
+/** Triangles in a colour such as #3366cc. */
+export type Mesh = Surface & { color?: string; /** From 0 to 1. Default 1. */ opacity?: number }
+/** Meshes with the code that draws them. It comes along with the data, so the viewer does not have to contain it. */
+export type Drawing = { meshes: readonly Mesh[]; Painter: new (gl: WebGL2RenderingContext) => Painter }
+export interface Painter { draw(meshes: readonly Mesh[], rotation: number[], camera: (p: Prog) => void): void }
+
 /** Red, green and blue from 0 to 1. */
 export const channels = (hex: string): number[] => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
 

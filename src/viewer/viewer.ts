@@ -5,10 +5,10 @@ import { backdrop, fit, isHex, normalizeView, type View } from '../spec.ts'
 import { gestures } from './gestures.ts'
 import { Movie, type PlayableSource } from './movie.ts'
 import { Renderer } from './renderer.ts'
-import { SHINE, type Light } from './shade.ts'
+import { SHINE, type Drawing, type Light } from './shade.ts'
 import { firstView, overlaySvg, pickAt, project, rot } from './view.ts'
 
-export type { Light, PlayableSource, View }
+export type { Drawing, Light, PlayableSource, View }
 /** 2 to 4 atoms, drawn as a dashed chain with its distance (Å), angle or dihedral (°). An empty label shows the value alone. */
 export type Line = { atoms: number[]; label?: string; color?: string }
 /** Atoms to circle in a colour. */
@@ -29,6 +29,8 @@ export type Look = {
   colors: Record<string, string> | (string | undefined)[]
   /** Size of every atom relative to the usual one, from 0.1 to 10, for example to make some stand out. null: all as usual. */
   sizes: ArrayLike<number> | null
+  /** Surfaces such as orbitals, made by `dihedra/meshes`. null: none. */
+  meshes: Drawing | null
   /** From 0, matte, to 1, polished. Default 0.3. */
   gloss: number
   light: Light
@@ -89,7 +91,7 @@ export class Viewer {
   private renderer: Renderer
   private watching: { disconnect(): void }[]
   private movie: Movie | null = null
-  private look: Look = { view: {}, selection: [], lines: [], marks: [], labels: [], colors: {}, sizes: null, ...SHINE, bonds: true, cell: false, speed: 10, loop: true }
+  private look: Look = { view: {}, selection: [], lines: [], marks: [], labels: [], colors: {}, sizes: null, meshes: null, ...SHINE, bonds: true, cell: false, speed: 10, loop: true }
   private now: View = normalizeView({}, { center: [0, 0, 0], extent: 10 })
   private shown = 0
   private wanted = 0
@@ -149,7 +151,7 @@ export class Viewer {
     this.now = normalizeView(keepView && this.movie ? { ...this.now, ...view } : { ...this.now, ...whole, ...firstView(next.scene, raw), ...raw }, whole)
     this.pause(); this.movie = next; this.shown = this.wanted = f; next.show(f)
     // These name atoms of the system before.
-    Object.assign(this.look, { view: {}, selection: [], lines: [], marks: [], labels: [], sizes: null })
+    Object.assign(this.look, { view: {}, selection: [], lines: [], marks: [], labels: [], sizes: null, meshes: null })
     if (Array.isArray(this.look.colors)) this.look.colors = {}
     this.scene()
     return true
@@ -160,7 +162,7 @@ export class Viewer {
     const n = this.movie?.t.n ?? Infinity, next = { ...this.look }
     for (const k of Object.keys(change) as (keyof Look)[]) if (change[k] !== undefined) (next as any)[k] = change[k]
     const atoms = (a: ArrayLike<number>, what: string) => { for (let i = 0; i < a.length; i++) if (!Number.isInteger(a[i]) || a[i] < 0 || a[i] >= n) throw new Error(`${what}: ${a[i]} is not a 0-based atom index${n < Infinity ? ` below ${n}` : ''}.`) }
-    if (!this.movie && (next.selection.length || next.lines.length || next.marks.length || next.labels.length || next.sizes)) throw new Error('Load something before you name atoms of it.')
+    if (!this.movie && (next.selection.length || next.lines.length || next.marks.length || next.labels.length || next.sizes || next.meshes)) throw new Error('Load something before you name atoms of it or add to it.')
     atoms(next.selection, 'selection')
     if (next.selection.length > 4) throw new Error('selection can hold 4 atoms. Use marks for more.')
     for (const l of next.lines) { atoms(l.atoms, 'lines'); if (l.atoms.length < 2 || l.atoms.length > 4) throw new Error('lines need 2 to 4 atoms each.') }
@@ -171,7 +173,7 @@ export class Viewer {
     range(next.gloss, 0, 1, 'gloss')
     for (const k of ['direct', 'ambient'] as const) range(next.light[k] ?? 1, 0, 4, `light.${k}`)
     range(next.speed, 0.1, 1000, 'speed')
-    const view = normalizeView({ ...this.now, ...change.view }, this.now), repaint = next.colors !== this.look.colors || next.sizes !== this.look.sizes
+    const view = normalizeView({ ...this.now, ...change.view }, this.now), repaint = next.colors !== this.look.colors || next.sizes !== this.look.sizes || next.meshes !== this.look.meshes
     // Copies, so that changing an array later does not change the picture halfway.
     this.look = { ...next, view: this.movie ? this.look.view : { ...this.look.view, ...change.view }, selection: [...next.selection], lines: [...next.lines], marks: [...next.marks], labels: [...next.labels], light: { ...next.light } }
     this.now = view
@@ -195,11 +197,12 @@ export class Viewer {
     this.wake()
   }
   pause(): void { this.on_ = false }
-  /** Shows the whole system from the present direction. */
+  /** Shows the whole system, with its surfaces, from the present direction. */
   fit(): void {
     if (!this.movie) return
     const { t, scene } = this.movie, seen = (i: number) => scene.visible(i, this.now)
-    Object.assign(this.now, fit(t, scene.t.symbols.some((_, i) => seen(i)) ? seen : undefined, this.shown)); this.redraw()
+    Object.assign(this.now, fit(t, scene.t.symbols.some((_, i) => seen(i)) ? seen : undefined, this.shown))
+    this.now.extent = Math.max(this.now.extent, this.reach(this.now.center) * 1.03); this.redraw()
   }
 
   get frame(): number { return this.shown }
@@ -259,14 +262,21 @@ export class Viewer {
   /** Asks for the next picture. Nothing runs while the view is off screen, or still. */
   private wake(): void { if (!this.raf && !this.gone && this.movie && this.seen && (this.dirty || this.on_)) this.raf = requestAnimationFrame(t => this.tick(t)) }
 
-  private style(): void { const { bonds, cell, gloss, light } = this.look; Object.assign(this.renderer, { bonds, cell, shine: { gloss, light } }) }
+  /** How far the surfaces reach from a point. */
+  private reach([x, y, z]: number[]): number {
+    let most = 0
+    for (const { positions: p } of this.look.meshes?.meshes ?? []) for (let i = 0; i < p.length; i += 3) most = Math.max(most, (p[i] - x) ** 2 + (p[i + 1] - y) ** 2 + (p[i + 2] - z) ** 2)
+    return Math.sqrt(most)
+  }
+  private style(): void { const { bonds, cell, meshes, gloss, light } = this.look; Object.assign(this.renderer, { bonds, cell, meshes, shine: { gloss, light } }) }
   private scene(): void {
     if (!this.movie) return
     const { scene, t } = this.movie, c = this.look.colors, m = t.cells[0]?.m
     scene.recolor((i, symbol) => (Array.isArray(c) ? c[i] : c[symbol]))
     scene.sizes = this.look.sizes && Float32Array.from(this.look.sizes)
     this.renderer.setScene(scene); this.style()
-    this.renderer.depth = fit(t).extent * 2 + 20 + (m ? Math.hypot(...m) : 0)
+    const { center, extent } = fit(t)
+    this.renderer.depth = Math.max(extent, this.reach(center)) * 2 + 20 + (m ? Math.hypot(...m) : 0)
     this.redraw()
   }
   private async chase(): Promise<void> {
