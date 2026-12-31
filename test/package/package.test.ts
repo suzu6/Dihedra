@@ -139,6 +139,56 @@ test('what is set is drawn', async () => {
   assert.deepEqual(await seen(), [])
 })
 
+test('size, gloss and light change what is drawn', async () => {
+  const bg = [0x20, 0x40, 0x60], sum = (c: number[]) => c[0] + c[1] + c[2]
+  await fresh({ view: { background: '#204060', solvent: 'show' } })
+  const set = (look: object) => page.evaluate(l => window.v.set(l), look)
+  // 1.2 Å below the oxygen, in a picture that is 5 Å high: outside the small ball, and inside the van der Waals ball of 1.52 Å.
+  const below = [0.5, 0.5 + 1.2 / 5] as const, bond = [0.5 + (0.48 * 40) / 300, 0.5] as const
+  assert.deepEqual(await colour(...below), bg)
+  await set({ view: { spheres: 'vdw' } }); assert.notDeepEqual(await colour(...below), bg)
+  await set({ view: { spheres: 'small', bondScale: 0 } }); assert.deepEqual(await colour(...bond), bg)
+  await set({ view: { bondScale: 1 }, sizes: [4, 1, 1] }); assert.notDeepEqual(await colour(...below), bg)
+  await set({ colors: [undefined, '#00ff00'] }); assert.ok((await colour(0.5, 0.5))[0] > 100, 'an atom without a colour keeps that of its element')
+  // The highlight of a big ball, up and to the left of its middle.
+  const spot = async () => { let best = 0; for (let x = 0.44; x < 0.5; x += 0.01) for (let y = 0.36; y < 0.5; y += 0.02) best = Math.max(best, (await colour(x, y))[2]); return best }
+  const usual = await spot()
+  await set({ gloss: 0 }); const matte = await spot()
+  await set({ gloss: 1 }); const polished = await spot()
+  assert.ok(matte < usual - 20 && usual < polished - 20, `${matte} ${usual} ${polished}`)
+  const place = [0.5, 0.46] as const
+  await set({ gloss: 0 }); const lit = await colour(...place)
+  await set({ light: { direct: 0.2 } }); assert.ok(sum(await colour(...place)) < sum(lit) - 60)
+  await set({ light: { direct: 1, color: '#00ff00' } }); assert.ok((await colour(...place))[0] < lit[0] - 40)
+  assert.deepEqual(await seen(), [])
+})
+
+test('labels, places on the picture, and a picture of any size', async () => {
+  await fresh()
+  const r = await page.evaluate(async () => {
+    const { v, kit } = window
+    v.set({ labels: [{ atoms: [1, 2], text: 'site <1>', color: '#ff0000' }], view: { background: '#204060' } })
+    await v.image()
+    const canvas = document.querySelector<HTMLCanvasElement>('#bare canvas')!, was = [canvas.width, canvas.height]
+    const b = await createImageBitmap(await v.image({ width: 640, height: 480 })), c = new OffscreenCanvas(640, 480).getContext('2d')!
+    c.drawImage(b, 0, 0)
+    let red = 0
+    const d = c.getImageData(0, 0, 640, 480).data
+    for (let i = 0; i < d.length; i += 4) if (d[i] === 255 && !d[i + 1] && !d[i + 2]) red++
+    const [x, y] = v.project([1, 0, 0]), text = document.querySelector('#bare svg')!.textContent
+    v.set({ view: { rotation: kit.direction(90, 0) } })
+    const turned = v.project([1, 0, 0])
+    v.set({ view: { rotation: kit.direction(0, 90) } })
+    return { size: [b.width, b.height], was, is: [canvas.width, canvas.height], red, x, y, text, turned, up: v.project([0, 1, 0]) }
+  })
+  assert.deepEqual([r.size, r.is], [[640, 480], r.was])
+  assert.match(r.text!, /site <1>/)
+  assert.ok(r.red > 40, 'the dot of the label is in the larger picture')
+  assert.deepEqual([r.x, r.y].map(Math.round), [150 + 40, 100])
+  // Turned to the right by a quarter, x points away from the reader. Tipped forward by a quarter, y points at the reader.
+  assert.deepEqual([...r.turned, ...r.up].map(Math.round), [150, 100, -1, 150, 100, 1])
+})
+
 test('clicks select atoms, and only what the reader does is reported', async () => {
   await fresh()
   const { x, y, k } = await middle()
@@ -185,13 +235,13 @@ test('wrong values are refused, and change nothing', async () => {
   await fresh()
   const messages = await page.evaluate(async () => {
     const { v } = window, was = JSON.stringify([v.view, v.selection]), out: string[] = []
-    for (const change of [{ selection: [3] }, { view: { extent: NaN } }, { colors: { O: 'red"/><script>' } }, { lines: [{ atoms: [0] }] }, { speed: 0 }] as object[]) try { v.set(change); out.push('accepted') } catch (e) { out.push((e as Error).message) }
+    for (const change of [{ selection: [3] }, { view: { extent: NaN } }, { colors: { O: 'red"/><script>' } }, { lines: [{ atoms: [0] }] }, { speed: 0 }, { gloss: 2 }, { sizes: [1] }, { labels: [{ atoms: [], text: '' }] }, { light: { color: 'red' } }] as object[]) try { v.set(change); out.push('accepted') } catch (e) { out.push((e as Error).message) }
     try { await v.load(window.kit.water, { bonds: [[0, 9]] }); out.push('accepted') } catch (e) { out.push((e as Error).message) }
     if (JSON.stringify([v.view, v.selection]) !== was) out.push('changed')
     return out
   })
-  assert.equal(messages.length, 6)
-  for (const [i, m] of [/below 3/, /view\.extent/, /#ff8800/, /2 to 4/, /speed/, /below 3/].entries()) assert.match(messages[i], m)
+  assert.equal(messages.length, 10)
+  for (const [i, m] of [/below 3/, /view\.extent/, /#ff8800/, /2 to 4/, /speed/, /gloss/, /each of the 3/, /at least one/, /#ff8800/, /below 3/].entries()) assert.match(messages[i], m)
 })
 
 test('files open in workers with the same result as on the page', async () => {

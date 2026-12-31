@@ -5,13 +5,16 @@ import { backdrop, fit, isHex, normalizeView, type View } from '../spec.ts'
 import { gestures } from './gestures.ts'
 import { Movie, type PlayableSource } from './movie.ts'
 import { Renderer } from './renderer.ts'
-import { firstView, overlaySvg, pickAt } from './view.ts'
+import { SHINE, type Light } from './shade.ts'
+import { firstView, overlaySvg, pickAt, project, rot } from './view.ts'
 
-export type { PlayableSource, View }
+export type { Light, PlayableSource, View }
 /** 2 to 4 atoms, drawn as a dashed chain with its distance (Å), angle or dihedral (°). An empty label shows the value alone. */
 export type Line = { atoms: number[]; label?: string; color?: string }
 /** Atoms to circle in a colour. */
 export type Mark = { atoms: ArrayLike<number>; color?: string }
+/** A text at an atom, or in the middle of several, such as the name of a site. A colour adds a dot there. */
+export type Label = { atoms: ArrayLike<number>; text: string; color?: string }
 
 /** What can be changed at any time with set(). */
 export type Look = {
@@ -21,8 +24,14 @@ export type Look = {
   selection: number[]
   lines: Line[]
   marks: Mark[]
-  /** Colours such as #ff8800, by element or in the order of the atoms. */
-  colors: Record<string, string> | string[]
+  labels: Label[]
+  /** Colours such as #ff8800, by element or in the order of the atoms. An atom without one keeps that of its element. */
+  colors: Record<string, string> | (string | undefined)[]
+  /** Size of every atom relative to the usual one, from 0.1 to 10, for example to make some stand out. null: all as usual. */
+  sizes: ArrayLike<number> | null
+  /** From 0, matte, to 1, polished. Default 0.3. */
+  gloss: number
+  light: Light
   bonds: boolean
   /** The edges of the periodic cell. */
   cell: boolean
@@ -67,6 +76,9 @@ export type ViewerEvents = {
   error: Error
 }
 
+/** The `rotation` of a view that is turned about the vertical axis of the screen first, and about the horizontal one then, in degrees. */
+export const direction = (azimuth: number, elevation: number, from?: number[]): number[] => rot((azimuth * Math.PI) / 180, (elevation * Math.PI) / 180, from)
+
 const range = (v: number, lo: number, hi: number, what: string): number => { if (!(v >= lo && v <= hi)) throw new Error(`${what} must be a number from ${lo} to ${hi}.`); return v }
 
 /** A 3D view of a structure or a trajectory that fills `parent`. It brings no buttons and no text, and needs no style sheet. */
@@ -77,7 +89,7 @@ export class Viewer {
   private renderer: Renderer
   private watching: { disconnect(): void }[]
   private movie: Movie | null = null
-  private look: Look = { view: {}, selection: [], lines: [], marks: [], colors: {}, bonds: true, cell: false, speed: 10, loop: true }
+  private look: Look = { view: {}, selection: [], lines: [], marks: [], labels: [], colors: {}, sizes: null, ...SHINE, bonds: true, cell: false, speed: 10, loop: true }
   private now: View = normalizeView({}, { center: [0, 0, 0], extent: 10 })
   private shown = 0
   private wanted = 0
@@ -137,7 +149,7 @@ export class Viewer {
     this.now = normalizeView(keepView && this.movie ? { ...this.now, ...view } : { ...this.now, ...whole, ...firstView(next.scene, raw), ...raw }, whole)
     this.pause(); this.movie = next; this.shown = this.wanted = f; next.show(f)
     // These name atoms of the system before.
-    Object.assign(this.look, { view: {}, selection: [], lines: [], marks: [] })
+    Object.assign(this.look, { view: {}, selection: [], lines: [], marks: [], labels: [], sizes: null })
     if (Array.isArray(this.look.colors)) this.look.colors = {}
     this.scene()
     return true
@@ -148,18 +160,22 @@ export class Viewer {
     const n = this.movie?.t.n ?? Infinity, next = { ...this.look }
     for (const k of Object.keys(change) as (keyof Look)[]) if (change[k] !== undefined) (next as any)[k] = change[k]
     const atoms = (a: ArrayLike<number>, what: string) => { for (let i = 0; i < a.length; i++) if (!Number.isInteger(a[i]) || a[i] < 0 || a[i] >= n) throw new Error(`${what}: ${a[i]} is not a 0-based atom index${n < Infinity ? ` below ${n}` : ''}.`) }
-    if (!this.movie && (next.selection.length || next.lines.length || next.marks.length)) throw new Error('Load something before you name atoms of it.')
+    if (!this.movie && (next.selection.length || next.lines.length || next.marks.length || next.labels.length || next.sizes)) throw new Error('Load something before you name atoms of it.')
     atoms(next.selection, 'selection')
     if (next.selection.length > 4) throw new Error('selection can hold 4 atoms. Use marks for more.')
     for (const l of next.lines) { atoms(l.atoms, 'lines'); if (l.atoms.length < 2 || l.atoms.length > 4) throw new Error('lines need 2 to 4 atoms each.') }
     for (const m of next.marks) atoms(m.atoms, 'marks')
-    if (!Object.values(next.colors).every(isHex)) throw new Error('colors must be written as #ff8800.')
+    for (const l of next.labels) { atoms(l.atoms, 'labels'); if (!l.atoms.length) throw new Error('labels need at least one atom each.') }
+    if (![...Object.values(next.colors), next.light.color].every(c => c === undefined || isHex(c))) throw new Error('colors must be written as #ff8800.')
+    if (next.sizes) { if (next.sizes.length !== n) throw new Error(`sizes must have one number for each of the ${n} atoms.`); for (let i = 0; i < n; i++) range(next.sizes[i], 0.1, 10, 'sizes') }
+    range(next.gloss, 0, 1, 'gloss')
+    for (const k of ['direct', 'ambient'] as const) range(next.light[k] ?? 1, 0, 4, `light.${k}`)
     range(next.speed, 0.1, 1000, 'speed')
-    const view = normalizeView({ ...this.now, ...change.view }, this.now), repaint = next.colors !== this.look.colors
+    const view = normalizeView({ ...this.now, ...change.view }, this.now), repaint = next.colors !== this.look.colors || next.sizes !== this.look.sizes
     // Copies, so that changing an array later does not change the picture halfway.
-    this.look = { ...next, view: this.movie ? this.look.view : { ...this.look.view, ...change.view }, selection: [...next.selection], lines: [...next.lines], marks: [...next.marks] }
+    this.look = { ...next, view: this.movie ? this.look.view : { ...this.look.view, ...change.view }, selection: [...next.selection], lines: [...next.lines], marks: [...next.marks], labels: [...next.labels], light: { ...next.light } }
     this.now = view
-    this.renderer.bonds = next.bonds; this.renderer.cell = next.cell
+    this.style()
     if (repaint && this.movie) this.scene(); else this.redraw()
   }
 
@@ -201,15 +217,23 @@ export class Viewer {
     return () => { all.delete(f) }
   }
 
-  /** The picture as a PNG, at the resolution on screen, with lines, marks and numbers. */
-  async image(): Promise<Blob> {
+  /** Where a point in Å is on the picture: CSS pixels from the left and top, and Å towards the reader. */
+  project(point: ArrayLike<number>): [number, number, number] { return project(this.canvas, this.now, Array.from(point)) }
+
+  /** The picture as a PNG with lines, marks and numbers: at the resolution on screen, or `width` by `height` pixels. */
+  async image(size?: { width: number; height: number }): Promise<Blob> {
     if (!this.movie) throw new Error('Nothing is loaded.')
-    const { clientWidth: w, clientHeight: h } = this.canvas, out = this.canvas.ownerDocument.createElement('canvas'), ctx = out.getContext('2d')!
+    const px = size && ([Math.round(range(size.width, 16, 8192, 'width')), Math.round(range(size.height, 16, 8192, 'height'))] as [number, number])
+    const { clientWidth: w, clientHeight: h } = px ? { clientWidth: px[0], clientHeight: px[1] } : this.canvas, out = this.canvas.ownerDocument.createElement('canvas'), ctx = out.getContext('2d')!
     // Copied in the same step as drawing, because the browser clears the 3D canvas afterwards.
-    this.draw(); out.width = this.canvas.width; out.height = this.canvas.height
+    const svg = this.over.cloneNode() as SVGSVGElement
+    if (px) { this.renderer.draw(this.shown, this.now, px); svg.innerHTML = this.overlay({ clientWidth: w, clientHeight: h }) } else { this.draw(); svg.innerHTML = this.over.innerHTML }
+    out.width = this.canvas.width; out.height = this.canvas.height
     ctx.drawImage(this.canvas, 0, 0)
-    if (this.over.firstChild) {
-      const svg = this.over.cloneNode(true) as SVGSVGElement, img = new Image()
+    // Before the browser shows the canvas at that size.
+    if (px) this.draw()
+    if (svg.firstChild) {
+      const img = new Image()
       for (const [k, v] of Object.entries({ width: out.width, height: out.height, viewBox: `0 0 ${w} ${h}`, 'font-family': 'Arial, Helvetica, sans-serif' })) svg.setAttribute(k, String(v))
       svg.removeAttribute('style')
       img.src = `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(svg))}`
@@ -235,12 +259,13 @@ export class Viewer {
   /** Asks for the next picture. Nothing runs while the view is off screen, or still. */
   private wake(): void { if (!this.raf && !this.gone && this.movie && this.seen && (this.dirty || this.on_)) this.raf = requestAnimationFrame(t => this.tick(t)) }
 
+  private style(): void { const { bonds, cell, gloss, light } = this.look; Object.assign(this.renderer, { bonds, cell, shine: { gloss, light } }) }
   private scene(): void {
     if (!this.movie) return
     const { scene, t } = this.movie, c = this.look.colors, m = t.cells[0]?.m
     scene.recolor((i, symbol) => (Array.isArray(c) ? c[i] : c[symbol]))
-    this.renderer.setScene(scene)
-    this.renderer.bonds = this.look.bonds; this.renderer.cell = this.look.cell
+    scene.sizes = this.look.sizes && Float32Array.from(this.look.sizes)
+    this.renderer.setScene(scene); this.style()
     this.renderer.depth = fit(t).extent * 2 + 20 + (m ? Math.hypot(...m) : 0)
     this.redraw()
   }
@@ -277,13 +302,15 @@ export class Viewer {
     if (this.movie === m) m.ahead(this.shown, step)
   }
   private draw(): void {
-    const { scene } = this.movie!, { selection, lines, marks } = this.look
     this.dirty = false
     if (this.renderer.gl.isContextLost()) return
     this.renderer.draw(this.shown, this.now)
-    const series = PAPER.series, colour = (c: string | undefined, i: number) => c ?? series[i % series.length]
     this.root.style.background = backdrop(this.now).color
-    this.over.innerHTML = overlaySvg(this.canvas, scene, this.shown, this.now, lines.map((l, i) => ({ atoms: l.atoms, label: l.label ?? '', color: colour(l.color, i) })), selection, marks.map((m, i) => ({ atoms: m.atoms, color: colour(m.color, i) })))
+    this.over.innerHTML = this.overlay(this.canvas)
+  }
+  private overlay(size: { clientWidth: number; clientHeight: number }): string {
+    const { selection, lines, marks, labels } = this.look, series = PAPER.series, colour = (c: string | undefined, i: number) => c ?? series[i % series.length]
+    return overlaySvg(size, this.movie!.scene, this.shown, this.now, lines.map((l, i) => ({ atoms: l.atoms, label: l.label ?? '', color: colour(l.color, i) })), selection, marks.map((m, i) => ({ atoms: m.atoms, color: colour(m.color, i) })), labels)
   }
   private tap(x: number, y: number): void {
     const i = pickAt(this.canvas, this.movie!.scene, this.shown, this.now, x, y), old = this.look.selection

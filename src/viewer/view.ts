@@ -39,8 +39,9 @@ export function pickAt(c: Size, scene: Scene, frame: number, v: View, x: number,
   return best >= 0 ? best : near
 }
 export type Line = { atoms: number[]; color?: string; label: string }
+export type Tag = { atoms: ArrayLike<number>; text: string; color?: string }
 /** SVG on top of the 3D picture: measured chains with their values, rings around followed molecules, and numbers on picked atoms. */
-export function overlaySvg(c: Size, scene: Scene, frame: number, v: View, lines: Line[], picked: number[], rings: { atoms: ArrayLike<number>; color: string }[]): string {
+export function overlaySvg(c: Size, scene: Scene, frame: number, v: View, lines: Line[], picked: number[], rings: { atoms: ArrayLike<number>; color: string }[], tags: Tag[] = []): string {
   const t: Trajectory = scene.t, p = t.frames[frame], mi = minImage(t.cells[frame]), { dark, color: halo } = backdrop(v), k = scaleOf(c, v)
   const ink = dark ? '#ffffff' : '#101418'
   const at = (i: number) => project(c, v, [p[3 * i], p[3 * i + 1], p[3 * i + 2]])
@@ -54,6 +55,14 @@ export function overlaySvg(c: Size, scene: Scene, frame: number, v: View, lines:
     s += `<path d="M${q.map(a => `${n2(a[0])} ${n2(a[1])}`).join('L')}" fill="none" stroke="${esc(m.color ?? `var(--s${i})`)}" stroke-width="4" stroke-linecap="round" stroke-dasharray="9 7" stroke-dashoffset="${i < lines.length ? i * 8 : 0}"/>`
     labels.push({ at: anchor(q), text: labelText(m, value(pts), v.values) })
   })
+  for (const { atoms, text, color } of tags) {
+    // The middle of the atoms, each taken at its image nearest to the first one.
+    const o = 3 * atoms[0], m = [0, 0, 0], d = [0, 0, 0]
+    for (let i = 0; i < atoms.length; i++) { for (let x = 0; x < 3; x++) d[x] = p[3 * atoms[i] + x] - p[o + x]; mi(d); for (let x = 0; x < 3; x++) m[x] += d[x] / atoms.length }
+    const q = project(c, v, m.map((x, i) => p[o + i] + x))
+    if (color) s += `<circle cx="${n2(q[0])}" cy="${n2(q[1])}" r="5" fill="${esc(color)}" stroke="${halo}" stroke-width="1.5"/>`
+    labels.push({ at: [q[0], q[1]], text })
+  }
   picked.forEach((a, i) => { const q = at(a); s += ring(a, ink) + text(q[0], q[1] + 5, String(i + 1)) })
   const { clientWidth: w, clientHeight: h } = c
   placeLabels(labels, { x: 6, y: 6, w: w - 12, h: h - 12 }, 15).forEach((l, i) => { if (l) s += text(l.x, l.y, labels[i].text, l.size) })

@@ -14,6 +14,10 @@ export type View = {
   background: 'white' | 'dark' | `#${string}`
   solvent: 'show' | 'thin' | 'hide'
   atomScale: number
+  /** Small balls that leave the bonds visible, or balls of the van der Waals radius, which hide them. */
+  spheres: 'small' | 'vdw'
+  /** Thickness of the bonds, on top of atomScale. 0 hides them. */
+  bondScale: number
   /** Write the value at this frame next to the name of each measurement. */
   values: boolean
 }
@@ -66,6 +70,8 @@ export function normalizeView(raw: unknown, auto: { center: number[]; extent: nu
     background: isHex(v.background) ? v.background : v.background === undefined || v.background === 'white' || v.background === 'dark' ? v.background ?? 'white' : fail('view.background must be white, dark or a colour such as #f4f5f6.'),
     solvent: pick(v.solvent, 'thin', ['show', 'thin', 'hide'], 'view.solvent'),
     atomScale: num(v.atomScale, 1, 0.2, 4, 'view.atomScale'),
+    spheres: pick(v.spheres, 'small', ['small', 'vdw'], 'view.spheres'),
+    bondScale: num(v.bondScale, 1, 0, 4, 'view.bondScale'),
     values: flag(v.values, true, 'view.values'),
   }
 }
