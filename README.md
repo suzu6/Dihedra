@@ -237,6 +237,12 @@ Two loops are compiled from C: finding bonds and unpacking XTC. The result is in
 
 `co2-graphene` is 120 CO2 molecules on both faces of a flexible graphene bilayer at 300 K, 1.5 ns with one frame per 5 ps, computed for this repository with OpenMM and `examples/simulate_adsorption.py`, which names the force fields. All molecules start in the gas, so the first 100 ps or so are uptake. Temperature and amount were chosen to show exchange with the gas; nothing was compared with experiment.
 
+`cu-co` is 20 CO molecules landing on Cu(111) with a step one atom high, 472 atoms at 300 K, 20 ps with one frame per 40 fs. It was computed for this repository with the machine-learned potential [MACE-MP-0a small](https://github.com/ACEsuit/mace-foundations) (MIT) and `examples/simulate_stepped_cu.py`, which gives the set-up. `examples/cu-co.json` holds the settings of its figure. It shows bonds that form during a run, and the analysis of a surface that is not flat. Do not take numbers about CO on copper from it:
+
+- It is one run, all of it uptake: molecules still land after 17 ps, so the count is not an equilibrium coverage.
+- The model binds CO too strongly. Relaxed on flat Cu(111) it gives −1.25 eV in the fcc hollow and −0.85 eV on top, where [PBE gives −0.85 and −0.74 eV](https://arxiv.org/abs/2507.21789), and experiments find CO on top. So how much adsorbs, where, and that nothing leaves again are not results.
+- There is no dispersion correction, and CO molecules in the gas attract each other more than they should.
+
 `ala2` and `ala2-water` were computed for this repository with OpenMM and `examples/simulate.py`: alanine dipeptide at 300 K with Amber14, in implicit solvent (OBC2) and in TIP3P-FB water, one frame per ps. They are too short for converged free energies. The starting structure comes from [openmmtools](https://github.com/choderalab/openmmtools) (MIT).
 
 ## Third-party

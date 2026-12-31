@@ -72,6 +72,14 @@ for (const [name, size] of [['a phone', PHONE], ['a desktop', DESK]] as const) {
   })
 }
 
+test('the example on a stepped surface opens by its address, and measures distances', async () => {
+  const p = await open('viewer.html#cu-co', DESK)
+  await p.waitForSelector('#ads-tilt svg')
+  assert.equal(await p.textContent('#now'), '20 ps')
+  assert.match(await p.innerText('#side'), /Distance to surface/)
+  assert.match(await p.innerText('#about'), /MACE/)
+})
+
 test('the figure follows its JSON, and wrong JSON changes nothing', async () => {
   const p = await open('index.html', DESK)
   await p.waitForSelector('#fig svg')
