@@ -4,6 +4,12 @@ import { axes, esc, line, n2, RAMP, type Axis, type Box, type Plot, type Theme }
 type TimeAxis = Axis & { per: number }
 /** Tracked molecules leave out the first colour, which is that of the density. */
 export const trackColor = (th: Theme, i: number): string => th.series[1 + (i % 3)]
+/** The averaged frames as a grey band. */
+export function band(p: Plot, s: { average?: { start: number; stop: number } }, per: number, frames: number, th: Theme): string {
+  if (!s.average) return ''
+  const x0 = p.x(s.average.start * per), x1 = p.x(Math.min(s.average.stop, frames - 1) * per)
+  return `<rect class="band" x="${n2(x0)}" y="${n2(p.box.y)}" width="${n2(Math.max(0.5, x1 - x0))}" height="${n2(p.box.h)}" fill="${th.grid}"/>`
+}
 /** Raises (up > 0) or lowers what stands between braces: "nm{−3}". Many fonts lack the small digits, and some renderers the baseline-shift property. */
 const shifted = (s: string, fs: number, up: number): string => {
   let back = 0
@@ -88,8 +94,9 @@ export function heightMap(b: Box, a: Adsorption, q: Adsorbed, ax: TimeAxis, fs: 
 /** Adsorbed molecules against time, with the mean over the averaged frames. */
 export function coveragePlot(b: Box, a: Adsorption, q: Adsorbed, ax: TimeAxis, fs: number, th: Theme): Plot {
   const p = axes(b, ax, { lo: 0, hi: Math.max(1, q.count.reduce((m, v) => Math.max(m, v), 0) * 1.08), title: 'Adsorbed' }, fs, th)
-  const y = n2(p.y(q.mean)), x0 = n2(p.x(a.options.start * ax.per)), r = q.count
-  return { ...p, svg: line({ ...p, x: f => p.x(f * ax.per) }, r, th.series[0], fs * 0.13) + dash(`M${x0} ${y}H${n2(b.x + b.w)}`, th.ink, fs) + (a.options.start ? `<path d="M${x0} ${n2(b.y)}v${n2(b.h)}" stroke="${th.muted}" stroke-width=".5"/><text x="${n2(+x0 + fs * 0.4)}" y="${n2(b.y + b.h - fs * 0.5)}" font-size="${fs}" fill="${th.muted}">averaged from here</text>` : '') + doubt(b, a, fs, th, b.h - fs * 1.5) + p.svg }
+  const { start, stop = a.frames } = a.options, y = n2(p.y(q.mean)), x0 = n2(p.x(start * ax.per)), x1 = n2(p.x(Math.min(stop, a.frames - 1) * ax.per)), r = q.count
+  const grey = start || stop < a.frames ? band(p, { average: { start, stop } }, ax.per, a.frames, th) : ''
+  return { ...p, svg: grey + line({ ...p, x: f => p.x(f * ax.per) }, r, th.series[0], fs * 0.13) + dash(`M${x0} ${y}H${x1}`, th.ink, fs) + doubt(b, a, fs, th, b.h - fs * 1.5) + p.svg }
 }
 
 /** Density against height. One species in nm⁻³; several relative to their own maxima, because a solvent would flatten the rest. */
@@ -124,12 +131,12 @@ export function tiltPlot(b: Box, a: Adsorption, q: Adsorbed, fs: number, th: The
 
 /** Says how every number was made, because the choice of cutoff and reference changes them. */
 export function adsorptionCaption(a: Adsorption, q: Adsorbed, time: (frame: number) => string, has: (k: 'heights' | 'coverage' | 'profile' | 'tilt') => boolean): string[] {
-  const from = a.options.start ? `frames from ${time(a.options.start)}` : 'all frames', face = a.sides === 2 ? 'the nearer face' : `the ${a.options.sides} face`
+  const { start, stop = a.frames } = a.options, from = stop < a.frames ? `frames from ${time(start)} to ${time(stop - 1)}` : start ? `frames from ${time(start)}` : 'all frames', face = a.sides === 2 ? 'the nearer face' : `the ${a.options.sides} face`
   const share = `${(100 * a.uneven).toFixed(0)}%`
   const out = a.method === 'nearest' ? [`Distances are those from the ${a.species} centres of mass to the nearest atom of the surface${a.sides === 2 ? '' : `, on its ${a.options.sides} side`} in the same frame${a.uneven > FLAT ? `, because the surface is not flat: ${share} of its area is more than 1 Å off the plane of the outermost layer` : ''}.${has('profile') || has('heights') ? ' Densities are divided by the space at each distance, taken from the first frame.' : ''}`] : [`Heights are those of the ${a.species} centres of mass above ${face}: the mean plane of the outermost surface layer in the same frame (${[...new Set(a.referenceAtoms)].join(' and ')} atoms${a.sides === 2 ? ' per face' : ''}, spread ${a.roughness.toFixed(2)} Å).${a.uneven > FLAT ? ` The surface is not flat: ${share} of its area is more than 1 Å off this plane, so these numbers are not reliable.` : a.uneven >= 0.01 ? ` ${share} of the area is more than 1 Å off this plane, and heights there are not exact.` : ''}`]
   if (has('heights')) out.push(`Height map: number density, doubling with every colour step${a.tracks.length ? `; the lines follow the circled molecules, named by one atom` : ''}.`)
   if (has('profile')) out.push(`Density profile over ${from}${a.density.length > 1 ? `; maxima ${a.density.map(d => `${d.formula} ${d.rho.reduce((m, v) => Math.max(m, v), 0).toPrecision(3)} nm⁻³`).join(', ')}` : ''}.`)
-  out.push(`Adsorbed means below ${q.cutoff.toFixed(1)} Å (dashed; ${q.auto ? 'automatic, where the density has fallen 90% of the way behind the first layer' : 'chosen by hand'}): ${q.mean.toFixed(1)} ± ${q.sd.toFixed(1)} of ${a.molecules} molecules (mean ± SD over ${from}, not a standard error), ${q.coverage.toPrecision(3)} per nm² of ${a.method === 'nearest' ? 'the flat cross-section of the cell' : 'face'}. With a cutoff 0.5 Å shorter or longer the mean is ${q.range.map(v => v.toFixed(1)).join(' or ')}.`)
+  out.push(`Adsorbed means below ${q.cutoff.toFixed(1)} Å (dashed; ${q.auto ? 'automatic, where the density has fallen 90% of the way behind the first layer' : 'chosen by hand'}): ${q.mean.toFixed(1)} ± ${q.sd.toFixed(1)} of ${a.molecules} molecules (mean ± SD over ${from}; ${q.error === null ? 'no standard error, because the count stays correlated for too long' : `standard error ${q.error.toPrecision(2)} from block averages`}), ${q.coverage.toPrecision(3)} per nm² of ${a.method === 'nearest' ? 'the flat cross-section of the cell' : 'face'}. With a cutoff 0.5 Å shorter or longer the mean is ${q.range.map(v => v.toFixed(1)).join(' or ')}.`)
   if (has('tilt') && q.tilt) out.push(`Tilt: angle between the ${a.tilt!.what} and the outward surface normal${a.method === 'nearest' ? ' at the place of the molecule' : ''} for adsorbed molecules over ${from}, divided by the probability for random orientations (dashed, 1).`)
   return out
 }

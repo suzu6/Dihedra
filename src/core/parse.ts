@@ -32,6 +32,14 @@ function cellOf(comment: string): Cell | null {
   return makeCell(l.trim().split(/\s+/).map(Number), flags?.length === 3 ? (flags as [boolean, boolean, boolean]) : [true, true, true])
 }
 
+/** Numbers such as energy=-12.3 in a comment line. CP2K writes "E = -12.3," with spaces and commas. */
+function valuesOf(comment: string): Record<string, number> | undefined {
+  const out: Record<string, number> = {}
+  // What stands in quotes is a list or a text, and may itself look like an entry.
+  for (const [, k, v] of comment.replace(/"[^"]*"|\{[^}]*\}/g, '""').matchAll(/(?<![^\s,;])([A-Za-z_][\w.\/-]{0,59})\s*=\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)(?=[\s,;]|$)/g)) if (k !== '__proto__') out[k] = +v
+  return Object.keys(out).length ? out : undefined
+}
+
 /**
  * Incremental (ext)XYZ reader. It works on bytes, because turning a large file into strings first costs most of the time.
  * push() consumes complete frames and returns how many bytes it used; pass the rest again with the next chunk.
@@ -46,11 +54,12 @@ export class XyzReader {
   private before = 0
 
   /** Reads one whole frame for a caller that knows where it lies. The first call decides what the atoms are. */
-  one(b: Uint8Array, index: number): { pos: Float32Array; cell: Cell | null } {
+  one(b: Uint8Array, index: number): { pos: Float32Array; cell: Cell | null; values?: Record<string, number> } {
     this.before = index
-    this.t.frames = []; this.t.cells = []
+    this.t.frames = []; this.t.cells = []; delete this.t.values
     if (this.frame(b, 0, true) < 0) throw new Error(`Frame ${index + 1} is cut short.`)
-    return { pos: this.t.frames.pop()!, cell: this.t.cells.pop()! }
+    const [values] = (this.t as Trajectory).values ?? []
+    return { pos: this.t.frames.pop()!, cell: this.t.cells.pop()!, ...(values ? { values } : {}) }
   }
 
   push(b: Uint8Array, last = false): number {
@@ -138,6 +147,8 @@ export class XyzReader {
       this.tags = tags
     }
     if (comment !== this.lastComment) { this.lastComment = comment; this.lastCell = cellOf(comment) }
+    const values = valuesOf(comment)
+    if (values) (this.t.values ??= [])[this.t.frames.length] = values
     this.t.frames.push(out)
     this.t.cells.push(this.lastCell)
     return p
@@ -227,7 +238,8 @@ export function packTrajectory(t: Trajectory): Uint8Array<ArrayBuffer> {
   const step = Math.max(0.001, max / 32767)
   const constant = t.cells.every(c => c === t.cells[0] || String(c?.m) === String(t.cells[0]?.m))
   const cells = (constant ? t.cells.slice(0, 1) : t.cells).map(c => c && { m: Array.from(c.m), pbc: c.pbc })
-  let json = JSON.stringify({ n: t.n, frames: t.frames.length, step, symbols: t.symbols, names: t.names, resnames: t.resnames, cells })
+  const keys = [...new Set((t.values ?? []).flatMap(v => Object.keys(v ?? {})))], values = keys.length ? Object.fromEntries(keys.map(k => [k, t.frames.map((_, f) => t.values![f]?.[k] ?? null)])) : undefined
+  let json = JSON.stringify({ n: t.n, frames: t.frames.length, step, symbols: t.symbols, names: t.names, resnames: t.resnames, cells, values })
   while (new TextEncoder().encode(json).length % 4) json += ' '
   const h = new TextEncoder().encode(json)
   const out = new Uint8Array(8 + h.length + t.frames.length * t.n * 6)
@@ -244,8 +256,10 @@ export function unpackTrajectory(b: Uint8Array): Trajectory {
   const h = JSON.parse(utf8.decode(b.subarray(8, 8 + hl)))
   const cells = h.cells.map((c: { m: number[]; pbc: [boolean, boolean, boolean] } | null) => c && makeCell(c.m, c.pbc))
   if (b.length < 8 + hl + h.frames * h.n * 6) throw new Error('The file is cut short.')
+  const given = Object.entries((h.values ?? {}) as Record<string, (number | null)[]>)
   return {
     n: h.n, symbols: h.symbols, names: h.names, resnames: h.resnames, warnings: [],
+    ...(given.length ? { values: Array.from({ length: h.frames }, (_, f) => Object.fromEntries(given.flatMap(([k, v]) => (typeof v[f] === 'number' ? [[k, v[f]]] : [])))) } : {}),
     cells: Array.from({ length: h.frames }, (_, i) => cells[Math.min(i, cells.length - 1)]),
     frames: Array.from({ length: h.frames }, (_, k) => {
       const f = new Float32Array(h.n * 3)

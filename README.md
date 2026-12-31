@@ -8,11 +8,26 @@ Click atoms in a molecular dynamics trajectory, and get the publication figure o
 2. Click 2, 3 or 4 atoms to track a distance, an angle or a dihedral over all frames.
 3. Click a point in the time series or a basin in the free-energy map to see that moment in 3D.
 4. Read the current value next to each measurement in 3D. `"values": false` in the view, or the 数値 box, leaves only the names.
-5. Export the structure, time series, distributions, free-energy map and g(r) as one SVG or 600 dpi PNG, at the printed width of a journal column.
+5. Choose the frames to average, on the bar above the plots against time. Means come with an error that knows about correlation, and with a remark when something speaks against them.
+6. Export the structure, time series, distributions, free-energy map and g(r) as one SVG or 600 dpi PNG, at the printed width of a journal column.
 
 ## Only the molecule
 
 The button 分子だけ表示 hides the plots and the figure, and the molecule fills the window with its playback controls. An address opens an example like that at once: `viewer.html#co2-graphene-3d`. Without `-3d` the plots are there. The same address works in an `<iframe>` on another page.
+
+## Which part of the run to average
+
+The page shows what the trajectory itself says about the run, below each other on one time axis: the density or the volume of the cell, how far the large molecule or the surface has moved from the first frame, the numbers that an extended XYZ file gives per frame, such as an energy, and the atoms you measure. Press any of these plots to see the structure at that moment.
+
+Drag on the bar above them to choose the averaged frames. Every mean, the distributions, the free-energy map, g(r) and the adsorption panels then use only those, and the figure shades them. In the settings file:
+
+```json
+"average": { "start": 60, "stop": 401 },
+"properties": ["density", "rmsd", "file:energy"],
+"figure": { "panels": ["structure", "properties"] }
+```
+
+Frames count from 0, and `stop` is not included. The page and the caption say when a value still drifts within these frames, and when it stays correlated for too long to give an error. They never say that a run has reached equilibrium, because a trajectory cannot show that. The force field, the time step and the thermostat are not in these files either.
 
 ## In your own app
 
@@ -118,12 +133,11 @@ In the settings file this is one entry. `{}` is enough; these are all the choice
   "cutoff": "auto",       // adsorbed below this height in Å
   "axis": "auto",         // or "long", "normal", or {"from": [0], "to": [1, 2]} within the molecule
   "height": "auto",       // from the "plane" of the outermost layer, or from the "nearest" surface atom
-  "start": 60,            // first frame of the averages, to leave out the uptake
   "track": [896, 1019]    // any atom of up to three molecules
 }
 ```
 
-(JSON has no comments; remove them.) The analysis keeps histograms and not frames: `adsorption(source, options)` in the library reads any frame source once, one frame at a time.
+(JSON has no comments; remove them.) The averages follow [`average`](#which-part-of-the-run-to-average), to leave out the uptake. The analysis keeps histograms and not frames: `adsorption(source, options)` in the library reads any frame source once, one frame at a time.
 
 ## Run
 
@@ -193,7 +207,11 @@ Metal atoms that form a slab or a particle (13 or more bonded together) are draw
 - Distances, angles and dihedrals follow the chain of atoms you picked, using the nearest periodic image at every step. This is exact for skewed cells too. For two atoms that are not in one molecule, the distance is the one to the nearest copy.
 - Dihedrals run from −180° to 180° with the IUPAC sign. Their mean and spread are circular.
 - The free energy is −kT ln P of the raw histogram. No Jacobian is removed, and bins that were never visited stay white. It says nothing about convergence.
-- ± is the standard deviation over frames. Frames are correlated, so it is not an error bar.
+- ± after a mean is its standard error. Frames that follow each other are alike, so it comes from block averages, with the block length chosen by the rule of [Lee et al.](https://doi.org/10.1103/PhysRevE.83.066706) With fewer than about 20 independent values there is no error, because in tests on series with a known one the result was then far too small. It covers only what the run has visited: a state that it never reached is not in the error. SD is the spread over frames.
+- A drift is reported when the straight line through the averaged values changes by more than 3 times the standard error of that change. A start that has not settled is reported when the first 5, 10 or 20% differ from the rest by more than 4 times what chance allows.
+- RMSD compares the atoms other than hydrogen of the one largest molecule with the first frame, after the best shift and turn. The molecule is first put together along its bonds, so the cell boundary does not matter. For a sheet or solid that goes on through the boundary only the shift is taken out, and each atom is compared with the nearest copy of its old place. There is none for a liquid of small molecules.
+- Density is the mass of everything in the cell divided by its volume. For a slab the volume is shown instead, because the density would count the empty space.
+- Numbers from an extended XYZ file, such as `energy=`, are shown as they are. The file does not say their units.
 - g(r) stops at half the smallest cell width.
 - Height is the distance of a molecule's centre of mass from the mean plane of the outermost surface layer, along the surface normal, in the same frame. It follows a surface that drifts or vibrates, but not local bumps, so it is only used on a flat face: one with at most 5% of its area more than 1 Å off that plane in the first frame.
 - On a stepped or rough surface the page and the figure show the distance to the nearest surface atom instead, up to 15 Å, and say so on the axis and in the caption. The density is then divided by the space that there is at each distance in the first frame, and the tilt is measured from the direction away from the atoms nearby. This distance is not a height: over a hollow site it is longer than the height above the plane, so do not compare cutoffs between the two. Coverage is per area of the cell's cross-section, without the risers of the steps. `"height": "plane"` can still be forced; the panels are then marked as not reliable.
@@ -215,6 +233,8 @@ Two loops are compiled from C: finding bonds and unpacking XTC. The result is in
 
 ## Examples
 
+`box` is alanine dipeptide in water at 300 K and 1 bar with Amber14 and TIP3P-FB, 200 ps with one frame per 0.5 ps, computed with OpenMM and `examples/simulate_box.py`. The molecules were first moved apart on purpose, so the run starts too thin and the first part of it must not be averaged.
+
 `co2-graphene` is 120 CO2 molecules on both faces of a flexible graphene bilayer at 300 K, 1.5 ns with one frame per 5 ps, computed for this repository with OpenMM and `examples/simulate_adsorption.py`, which names the force fields. All molecules start in the gas, so the first 100 ps or so are uptake. Temperature and amount were chosen to show exchange with the gas; nothing was compared with experiment.
 
 `cu-co` is 20 CO molecules landing on Cu(111) with a step one atom high, 472 atoms at 300 K, 20 ps with one frame per 40 fs. It was computed for this repository with the machine-learned potential [MACE-MP-0a small](https://github.com/ACEsuit/mace-foundations) (MIT) and `examples/simulate_stepped_cu.py`, which gives the set-up. `examples/cu-co.json` holds the settings of its figure. It shows bonds that form during a run, and the analysis of a surface that is not flat. Do not take numbers about CO on copper from it:
@@ -223,7 +243,7 @@ Two loops are compiled from C: finding bonds and unpacking XTC. The result is in
 - The model binds CO too strongly. Relaxed on flat Cu(111) it gives −1.25 eV in the fcc hollow and −0.85 eV on top, where [PBE gives −0.85 and −0.74 eV](https://arxiv.org/abs/2507.21789), and experiments find CO on top. So how much adsorbs, where, and that nothing leaves again are not results.
 - There is no dispersion correction, and CO molecules in the gas attract each other more than they should.
 
-The other two were computed for this repository with OpenMM and `examples/simulate.py`: alanine dipeptide at 300 K with Amber14, in implicit solvent (OBC2) and in TIP3P-FB water, one frame per ps. They are too short for converged free energies. The starting structure comes from [openmmtools](https://github.com/choderalab/openmmtools) (MIT).
+`ala2` and `ala2-water` were computed for this repository with OpenMM and `examples/simulate.py`: alanine dipeptide at 300 K with Amber14, in implicit solvent (OBC2) and in TIP3P-FB water, one frame per ps. They are too short for converged free energies. The starting structure comes from [openmmtools](https://github.com/choderalab/openmmtools) (MIT).
 
 ## Third-party
 

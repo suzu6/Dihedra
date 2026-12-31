@@ -31,7 +31,7 @@ test('the code on the page is the example, and it draws the figure', async () =>
     // The example reads and writes below the current folder, so give it one of its own.
     await symlink(join(root, 'examples'), join(dir, 'examples'))
     const { stdout } = await run(process.execPath, [join(root, 'examples/figure.ts')], { cwd: dir })
-    assert.match(stdout, /φ: −86\.2 ± 31\.1°/)
+    assert.match(stdout, /φ: mean −86\.\d ± \d\.\d° \(standard error from block averages, .*SD 31\.1°/)
     assert.match(await readFile(join(dir, 'figure.svg'), 'utf8'), /^<svg/)
   } finally { await rm(dir, { recursive: true }) }
 })

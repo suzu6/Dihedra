@@ -42,8 +42,15 @@
     </div>
   </section>
   <section id="side" aria-label="測定">
+    <div id="stripwrap">
+      <h2 class="bar">時間の流れ<small>グラフを押すとその時刻の構造へ</small><small id="scan" role="status"></small></h2>
+      <div id="spanopts"><span id="spantext"></span><button id="spanfrom" title="いま表示しているコマから">ここから</button><button id="spanto" title="いま表示しているコマまで">ここまで</button><button id="spanall">全体に戻す</button></div>
+      <div id="spanbar" role="group" aria-label="平均に使う区間"><span id="spanhint">ここをドラッグして平均に使う区間を選ぶ</span><div id="spansel" hidden></div></div>
+      <div id="strips"></div>
+    </div>
     <h2 class="bar">測定</h2>
     <div id="list"></div>
+    <p id="spanhelp">± は平均の標準誤差です。前後のコマは似ているので、まとまりごとの平均から見積もっています(ブロック平均)。注意が出ていなくても、平衡に達した証明にはなりません。</p>
     <div id="ads" hidden>
       <h2 class="bar">表面吸着<small id="ads-now"></small></h2>
       <div id="ads-opts">
@@ -51,7 +58,6 @@
         <label class="field ads-ok">分子 <select id="ads-species"></select></label>
         <label class="field ads-ok">面 <select id="ads-sides"><option value="both">近い方の面</option><option value="top">上の面だけ</option><option value="bottom">下の面だけ</option></select></label>
         <span class="field ads-ok"><label for="ads-cutoff">しきい値</label> <input id="ads-cutoff" type="number" min="0.5" max="30" step="0.1"> Å <button id="ads-auto">自動</button></span>
-        <label class="field ads-ok">平均の開始 <input id="ads-start" type="number" min="0" step="any"> <span id="ads-unit"></span></label>
         <label class="field ads-ok">高さの測り方 <select id="ads-height"><option value="auto">自動</option><option value="plane">平均面から</option><option value="nearest">最も近い表面原子から</option></select></label>
         <label class="field ads-ok">傾きの軸 <select id="ads-axis"><option value="auto">自動</option><option value="long">長軸</option><option value="normal">分子面の法線</option></select></label>
       </div>
@@ -66,7 +72,6 @@
         </div>
       </div>
     </div>
-    <div id="stripwrap"><h2 class="bar">時系列<small>クリックかドラッグでその時刻へ</small><small id="scan" role="status"></small></h2><div id="strips"></div></div>
     <div id="mapwrap"><h2 class="bar">自由エネルギー図<small>クリックでその形へ</small></h2><div id="mapbody"><div id="map"></div><p id="maphelp"></p></div></div>
   </section>
 </main>

@@ -12,6 +12,8 @@ export type Trajectory = {
   frames: Float32Array[]
   /** One entry per frame. null means the frame is not periodic. */
   cells: (Cell | null)[]
+  /** Numbers that the file gives for each frame, by name, such as an energy. */
+  values?: (Record<string, number> | undefined)[]
   warnings: string[]
 }
 

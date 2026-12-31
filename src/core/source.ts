@@ -10,6 +10,8 @@ export type Frame = {
   cell: Cell | null
   /** Simulation time in ps, when the file has it. */
   time?: number
+  /** Other numbers that the file gives for this frame, by name and in its own units, such as an energy. */
+  values?: Record<string, number>
 }
 
 /**
@@ -37,8 +39,17 @@ export type FrameRange = { start?: number; /** Exclusive. */ stop?: number; step
 export function fromTrajectory(t: Trajectory): FrameSource {
   return {
     n: t.n, symbols: t.symbols, names: t.names, resnames: t.resnames, warnings: t.warnings, length: t.frames.length,
-    async read(index) { checkIndex(index, t.frames.length); return { index, pos: t.frames[index], cell: t.cells[index] } },
+    async read(index) { checkIndex(index, t.frames.length); return { index, pos: t.frames[index], cell: t.cells[index], ...(t.values?.[index] ? { values: t.values[index] } : {}) } },
   }
+}
+/** Time of the first frame and between frames in ps, looked up in a few of them. Null when the file has no times, or uneven ones. */
+export async function timing(s: FrameSource): Promise<{ first: number; perFrame: number } | null> {
+  const last = s.length - 1, at = [...new Set([0, 1, Math.floor(last / 2), last])].filter(i => i <= last), ts: number[] = []
+  if (last < 1) return null
+  for (const i of at) { const { time } = await s.read(i); if (time === undefined) return null; ts.push(time) }
+  const per = (ts.at(-1)! - ts[0]) / last
+  // Times are often stored with 32 bits, which leaves about 7 digits.
+  return per > 0 && ts.every((t, k) => Math.abs(t - ts[0] - per * at[k]) <= 1e-3 * per + 1e-6 * Math.abs(t)) ? { first: ts[0], perFrame: +per.toPrecision(6) } : null
 }
 export function checkIndex(i: number, length: number): void {
   if (!Number.isInteger(i) || i < 0 || i >= length) throw new Error(`Frame ${i} does not exist. Frames run from 0 to ${length - 1}.`)
@@ -75,6 +86,6 @@ export async function toTrajectory(s: FrameSource, range?: FrameRange, maxBytes 
   const count = frameIndices(s.length, range).length, size = count * s.n * 12
   if (size > maxBytes) throw new Error(`${count} frames of ${s.n} atoms need ${(size / 1e9).toFixed(1)} GB of memory. Choose fewer frames.`)
   const t: Trajectory = { n: s.n, symbols: s.symbols, names: s.names, resnames: s.resnames, frames: [], cells: [], warnings: [...s.warnings] }
-  for await (const f of frames(s, range)) { t.frames.push(f.pos); t.cells.push(f.cell) }
+  for await (const f of frames(s, range)) { t.frames.push(f.pos); t.cells.push(f.cell); if (f.values) (t.values ??= [])[t.frames.length - 1] = f.values }
   return t
 }

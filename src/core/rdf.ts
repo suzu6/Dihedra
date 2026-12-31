@@ -5,7 +5,7 @@ import { neighbours } from './neighbours.ts'
 
 export type Rdf = { r: Float64Array; g: Float64Array; rmax: number; frames: number }
 
-export type RdfOptions = { rmax?: number; bins?: number; maxFrames?: number }
+export type RdfOptions = { rmax?: number; bins?: number; maxFrames?: number; /** Frames to average, the last one not included. */ start?: number; stop?: number }
 
 type Plan = { A: Uint32Array; B: Uint32Array; same: boolean; stride: number }
 function plan(symbols: string[], length: number, a: string, b: string, opts: RdfOptions): Plan {
@@ -13,7 +13,7 @@ function plan(symbols: string[], length: number, a: string, b: string, opts: Rdf
   const A = of(a), B = of(b)
   if (!A.length || !B.length) throw new Error(`No ${!A.length ? a : b} atoms in this trajectory.`)
   if (a === b && A.length < 2) throw new Error(`g(r) needs at least two ${a} atoms.`)
-  return { A, B, same: a === b, stride: Math.max(1, Math.ceil(length / (opts.maxFrames ?? 100))) }
+  return { A, B, same: a === b, stride: Math.max(1, Math.ceil((length - (opts.start ?? 0)) / (opts.maxFrames ?? 100))) }
 }
 /** Half the smallest width of a cell, beyond which the minimum image misses neighbours. */
 function reach(c: Cell | null): number {
@@ -51,26 +51,26 @@ class Sum {
  * minimum image misses neighbours. Yields progress (0…1) so a caller can keep a page responsive.
  */
 export function* rdfSteps(t: Trajectory, a: string, b: string, opts: RdfOptions = {}): Generator<number, Rdf> {
-  const L = t.frames.length, p = plan(t.symbols, L, a, b, opts)
+  const from = opts.start ?? 0, L = Math.min(opts.stop ?? Infinity, t.frames.length), p = plan(t.symbols, L, a, b, opts)
   let half = Infinity
-  for (let f = 0; f < L; f += p.stride) half = Math.min(half, reach(t.cells[f]))
+  for (let f = from; f < L; f += p.stride) half = Math.min(half, reach(t.cells[f]))
   const sum = new Sum(p, half, opts)
-  for (let f = 0; f < L; f += p.stride) {
-    for (const part of sum.add(t.frames[f], t.cells[f]!)) yield (f + p.stride * part) / L
-    yield Math.min(1, (f + p.stride) / L)
+  for (let f = from; f < L; f += p.stride) {
+    for (const part of sum.add(t.frames[f], t.cells[f]!)) yield (f - from + p.stride * part) / (L - from)
+    yield Math.min(1, (f - from + p.stride) / (L - from))
   }
   return sum.result()
 }
 /** The same for a source. Reads the chosen frames twice, first for their cells, so that only one is held at a time. */
 export async function* rdfFrom(s: FrameSource, a: string, b: string, opts: RdfOptions = {}): AsyncGenerator<number, Rdf> {
-  const p = plan(s.symbols, s.length, a, b, opts)
+  const from = opts.start ?? 0, L = Math.min(opts.stop ?? Infinity, s.length), p = plan(s.symbols, L, a, b, opts)
   let half = Infinity
-  for (let f = 0; f < s.length; f += p.stride) { half = Math.min(half, reach((await s.read(f)).cell)); yield 0 }
+  for (let f = from; f < L; f += p.stride) { half = Math.min(half, reach((await s.read(f)).cell)); yield 0 }
   const sum = new Sum(p, half, opts)
-  for (let f = 0; f < s.length; f += p.stride) {
+  for (let f = from; f < L; f += p.stride) {
     const { pos, cell } = await s.read(f)
-    for (const part of sum.add(pos, cell!)) yield (f + p.stride * part) / s.length
-    yield Math.min(1, (f + p.stride) / s.length)
+    for (const part of sum.add(pos, cell!)) yield (f - from + p.stride * part) / (L - from)
+    yield Math.min(1, (f - from + p.stride) / (L - from))
   }
   return sum.result()
 }

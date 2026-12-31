@@ -1,20 +1,21 @@
-import type { Trajectory } from '../core/types.ts'
-import { ADSORPTION_PANELS, type PanelKind, type Spec } from '../spec.ts'
+import type { Kind, Trajectory } from '../core/types.ts'
+import { ADSORPTION_PANELS, adsorptionOptions, type PanelKind, type Spec } from '../spec.ts'
 import { kindOf, series, unitOf } from '../core/measure.ts'
-import { density, ENERGY_UNITS, freeEnergy, rangeOf, summary } from '../core/stats.ts'
+import { average, density, digitsFor, ENERGY_UNITS, freeEnergy, rangeOf, type Average } from '../core/stats.ts'
+import { propertiesOf, unitOfProperty, type PropertyId } from '../core/properties.ts'
 import { rdf, type Rdf } from '../core/rdf.ts'
 import { adsorbed, adsorptionOf, type Adsorption } from '../core/adsorption.ts'
-import { axes, dots, esc, line, n2, niceStep, PAPER, RAMP, ticks, type Axis, type Box, type Plot, type Theme } from './svg.ts'
+import { axes, dots, esc, label, line, n2, niceStep, PAPER, RAMP, textWidth, ticks, type Axis, type Box, type Plot, type Theme } from './svg.ts'
 import { Scene } from './scene.ts'
 import { snapshot, type Mark } from './snapshot.ts'
-import { adsorptionCaption, coveragePlot, densityPlot, heightMap, tiltPlot, trackColor } from './adsorption.ts'
+import { adsorptionCaption, band, coveragePlot, densityPlot, heightMap, tiltPlot, trackColor } from './adsorption.ts'
 
 const MM = 72 / 25.4
 /**
  * atomLimit: atoms the structure panel may draw. The default keeps an SVG small enough to open and edit.
  * cursor: mark the frame of the structure in the plots against time, for animations.
  */
-export type Precomputed = { scene?: Scene; series?: Float64Array[]; rdf?: Rdf; adsorption?: Adsorption | Error; atomLimit?: number; cursor?: boolean }
+export type Precomputed = { scene?: Scene; series?: Float64Array[]; /** In the order of spec.properties. */ properties?: Float64Array[] | Error; rdf?: Rdf; adsorption?: Adsorption | Error; atomLimit?: number; cursor?: boolean }
 export type Figure = { svg: string; widthMm: number; heightMm: number; caption: string; notes: string[] }
 
 export const DIHEDRAL_BINS = 72
@@ -31,7 +32,40 @@ export function strip(b: Box, s: Spec, i: number, v: Float64Array, fs: number, t
   const m = s.measurements[i], kind = kindOf(m), ax = timeAxis(s, v.length), [lo, hi] = rangeOf(kind, v)
   const p = axes(b, { ...ax, hideLabels: hideX }, { lo, hi, title: `${esc(m.label)} (${unitOf(kind)})`, ...(kind === 'dihedral' ? { ticks: b.h > fs * 9 ? [-180, -90, 0, 90, 180] : [-180, 0, 180] } : { ticks: ticks(lo, hi, Math.max(2, Math.floor(b.h / (fs * 2.6)))) }) }, fs, th)
   const q = { ...p, x: (f: number) => p.x(f * ax.per) }
-  return { ...p, svg: (kind === 'dihedral' ? dots(q, v, th.series[i], v.length > 2000 ? fs * 0.14 : fs * 0.2) : line(q, v, th.series[i], fs * 0.09)) + p.svg }
+  return { ...p, svg: averaged(p, s, ax.per, kind, v, fs, th) + (kind === 'dihedral' ? dots(q, v, th.series[i], v.length > 2000 ? fs * 0.14 : fs * 0.2) : line(q, v, th.series[i], fs * 0.09)) + p.svg }
+}
+/** The averaged frames of a plot against time as a grey band, with the mean as a dashed line. Nothing when all frames are averaged. */
+function averaged(p: Plot, s: Spec, per: number, kind: Kind | 'scalar', v: Float64Array, fs: number, th: Theme): string {
+  if (!s.average) return ''
+  const { start, stop } = s.average, q = average(v.subarray(start, stop), kind), [x0, x1] = [p.x(start * per), p.x(Math.min(stop, v.length - 1) * per)]
+  return band(p, s, per, v.length, th) + (q.why !== 'broad' && Number.isFinite(q.mean) ? `<path d="M${n2(x0)} ${n2(p.y(q.mean))}H${n2(x1)}" stroke="${th.ink}" stroke-width="${n2(fs * 0.1)}" stroke-dasharray="${n2(fs * 0.45)} ${n2(fs * 0.3)}" fill="none"/>` : '')
+}
+const NAMES: Record<string, string> = { density: 'Density', volume: 'Cell volume', rmsd: 'RMSD' }
+/** The name of a property as the caption writes it. Names from the file keep their spelling. */
+export const propertyName = (id: PropertyId): string => NAMES[id] ?? id.slice(5)
+const propertyTitle = (id: PropertyId): string => { const n = propertyName(id), u = unitOfProperty(id); return esc(n.length > 16 ? n.slice(0, 15) + '…' : n) + (u && ` (${u})`) }
+const propertyAxis = (v: Float64Array, h: number, fs: number) => { const [lo, hi] = rangeOf('scalar', v); return { lo, hi, ticks: ticks(lo, hi, Math.max(2, Math.floor(h / (fs * 2.6)))) } }
+/** How much wider than usual the left margin must be for the numbers of these properties, in font sizes. An energy may have many digits. */
+export const extraMargin = (vs: Float64Array[], h: number, fs: number): number => Math.max(0, ...vs.map(v => { const { ticks: t } = propertyAxis(v, h, fs); return Math.max(...t.map(x => textWidth(label(x, t)))) - 2.3 }))
+/** One strip of a property, in a neutral colour, because the colours belong to the measured atoms. */
+export function propertyStrip(b: Box, s: Spec, id: PropertyId, v: Float64Array, fs: number, th: Theme, hideX: boolean): Plot {
+  const ax = timeAxis(s, v.length), p = axes(b, { ...ax, hideLabels: hideX }, { ...propertyAxis(v, b.h, fs), title: propertyTitle(id) }, fs, th)
+  return { ...p, svg: averaged(p, s, ax.per, 'scalar', v, fs, th) + line({ ...p, x: f => p.x(f * ax.per) }, v, th.muted, fs * 0.09) + p.svg }
+}
+/** "mean 0.997 ± 0.004 g/cm³ (standard error …), SD 0.012", or why there is no error. */
+export function meanText(q: Average, unit: string, digits: number): string {
+  if (!q.n) return 'undefined in all of these frames'
+  const u = unit === '°' ? unit : unit && ` ${unit}`, f = (v: number, d: number) => v.toFixed(d).replace(/^-(?=.*[1-9])/, '−').replace(/^-/, '')
+  if (q.error === null) return `mean ${f(q.mean, digits)}${u}, SD ${f(q.sd, digits)}${u}; ${q.why === 'broad' ? 'no error bar: the distribution is broad, so the mean is not a typical value' : 'no error bar: the values stay correlated for too long to estimate one from these frames'}`
+  const d = q.error ? digitsFor(q.error) : digits
+  return `mean ${f(q.mean, d)} ± ${f(q.error, d)}${u} (standard error from block averages${q.independent ? `, as from ${q.independent < 10 ? q.independent.toFixed(1) : Math.round(q.independent)} independent values` : ''}), SD ${f(q.sd, Math.max(digits, d))}${u}`
+}
+/** What speaks against an average, for people to judge. Its absence proves nothing, and no text here says otherwise. */
+export function driftText(name: string, q: Average, unit: string): string | null {
+  const u = unit === '°' ? unit : unit && ` ${unit}`, signed = (v: number, e: number) => `${v < 0 ? '−' : '+'}${Math.abs(v).toFixed(digitsFor(e))} ± ${e.toFixed(digitsFor(e))}${u}`
+  if (q.start) return `${name} has not settled at the start of the averaged frames: the first ${q.start.n} differ from the rest by ${signed(q.start.by, q.start.error)}.`
+  if (!q.drifts) return null
+  return `${name} still drifts within the averaged frames: by ${signed(q.drift!, q.driftError!)} from their first to their last.`
 }
 export function distribution(b: Box, s: Spec, ids: number[], vs: Float64Array[], fs: number, th: Theme): Plot {
   const kind = kindOf(s.measurements[ids[0]]), per = kind === 'dihedral'
@@ -94,11 +128,14 @@ export function rdfPlot(b: Box, r: Rdf, pair: [string, string], fs: number, th: 
   return { ...p, svg: `<path d="M${n2(b.x)} ${n2(p.y(1))}h${n2(b.w)}" stroke="${th.muted}" stroke-width=".5" stroke-dasharray="3 2"/>` + line({ ...p, x: k => p.x((k + 0.5) * dr) }, r.g, th.series[0], fs * 0.17) + p.svg }
 }
 
+/** The same in every frame, such as the volume of a run at constant volume. */
+const fixed = (v: Float64Array): boolean => { const q = average(v, 'scalar'); return q.sd === 0 && q.n === v.length }
 /** Lays out the panels that the data allows and returns one self-contained SVG in printed size. */
 export function buildFigure(t: Trajectory, s: Spec, pre: Precomputed = {}, th: Theme = PAPER): Figure {
   const { figure: f, measurements: ms } = s, fs = f.fontSize, W = f.width * MM
   const vs = pre.series ?? ms.map(m => series(t, m))
-  const notes: string[] = [], caption: string[] = []
+  const notes: string[] = [], caption: string[] = [], F = t.frames.length, time = (k: number) => (s.time ? `${+(k * s.time.perFrame).toPrecision(8)} ${s.time.unit}` : `frame ${k}`)
+  const { start: from, stop: to } = s.average ?? { start: 0, stop: F }, cut = vs.map(v => v.subarray(from, to))
   const gap = fs * 2.2, small: { h: number; draw: (b: Box) => string }[] = []
   const has = (k: PanelKind) => f.panels.includes(k)
   // Margins inside a panel slot: room for axis labels at the left and bottom, the letter at the top.
@@ -107,7 +144,7 @@ export function buildFigure(t: Trajectory, s: Spec, pre: Precomputed = {}, th: T
   if (f.panels.some(p => ADSORPTION_PANELS.includes(p))) {
     if (!s.adsorption) notes.push('The adsorption panels need an "adsorption" entry in the settings.')
     else try {
-      ads = pre.adsorption instanceof Error ? null : (pre.adsorption ?? adsorptionOf(t, s.adsorption))
+      ads = pre.adsorption instanceof Error ? null : (pre.adsorption ?? adsorptionOf(t, adsorptionOptions(s)))
       if (!ads) notes.push((pre.adsorption as Error).message)
     } catch (e) { notes.push((e as Error).message) }
   }
@@ -122,15 +159,15 @@ export function buildFigure(t: Trajectory, s: Spec, pre: Precomputed = {}, th: T
   if (has('fes')) {
     if (ms.length < 2) notes.push('The free-energy map needs two measurements.')
     else {
-      small.push({ h: 1, draw: b => energyMap(inner(b), s, vs[0], vs[1], fs, th).svg })
-      caption.push(`Free energy −kT ln P(${ms[0].label}, ${ms[1].label}) at ${f.temperature} K from ${t.frames.length} frames, relative to the most populated bin; unvisited bins are white.`)
+      small.push({ h: 1, draw: b => energyMap(inner(b), s, cut[0], cut[1], fs, th).svg })
+      caption.push(`Free energy −kT ln P(${ms[0].label}, ${ms[1].label}) at ${f.temperature} K from ${to - from} frames, relative to the most populated bin; unvisited bins are white.`)
     }
   }
   if (has('distribution')) {
     if (!ms.length) notes.push('The distribution needs a measurement.')
     for (const k of ['dihedral', 'angle', 'distance'] as const) {
       const ids = ms.flatMap((m, i) => (kindOf(m) === k ? [i] : []))
-      if (ids.length) small.push({ h: 0.8, draw: b => distribution(inner(b), s, ids, vs, fs, th).svg })
+      if (ids.length) small.push({ h: 0.8, draw: b => distribution(inner(b), s, ids, cut, fs, th).svg })
     }
   }
   if (ads && q) {
@@ -140,12 +177,12 @@ export function buildFigure(t: Trajectory, s: Spec, pre: Precomputed = {}, th: T
       if (c.tilt) small.push({ h: 0.8, draw: b => tiltPlot(inner(b), a, c, fs, th).svg })
       else notes.push(a.tilt ? 'No molecule is adsorbed, so there is no tilt to show.' : `${a.species} has no clear axis, so no tilt is shown. Choose one in adsorption.axis.`)
     }
-    caption.push(...adsorptionCaption(a, c, k => (s.time ? `${+(k * s.time.perFrame).toPrecision(8)} ${s.time.unit}` : `frame ${k}`), has))
+    caption.push(...adsorptionCaption(a, c, time, has))
     notes.push(...a.notes)
   }
   if (has('rdf')) {
     try {
-      const r = pre.rdf ?? rdf(t, ...f.rdf.pair, { rmax: f.rdf.rmax })
+      const r = pre.rdf ?? rdf(t, ...f.rdf.pair, { rmax: f.rdf.rmax, start: from, stop: to })
       small.push({ h: 0.8, draw: b => rdfPlot(inner(b), r, f.rdf.pair, fs, th).svg })
       caption.push(`g(r) for ${f.rdf.pair.join('–')} pairs, averaged over ${r.frames} frames, up to ${r.rmax.toFixed(1)} Å.`)
     } catch (e) { notes.push((e as Error).message) }
@@ -162,32 +199,44 @@ export function buildFigure(t: Trajectory, s: Spec, pre: Precomputed = {}, th: T
   const cursor = (p: Plot) => (pre.cursor ? `<path d="M${n2(p.x(s.frame * (s.time?.perFrame ?? 1)))} ${n2(p.box.y)}v${n2(p.box.h)}" stroke="${th.ink}" stroke-width="${n2(fs * 0.15)}"/>` : '')
   const first = small.splice(0, small.length > per && small.length % per === 1 ? per - 1 : per)
   if (first.length) row(first)
-  if (has('timeseries')) {
-    if (!ms.length) notes.push('The time series needs a measurement.')
-    else {
-      const one = fs * (ms.length > 2 ? 6.5 : 8), g = fs * 1.7, h = ms.length * one + (ms.length - 1) * g + fs * 4.4
-      let g2 = ''
-      ms.forEach((_, i) => {
-        const p = strip({ x: fs * 4.4, y: y + fs * 1.4 + i * (one + g), w: W - fs * 6, h: one }, s, i, vs[i], fs, th, i < ms.length - 1)
-        g2 += p.svg + cursor(p)
-      })
-      slots.push({ b: { x: 0, y, w: W, h }, svg: g2 })
-      y += h + gap * 0.7
-    }
+  // All plots against time stand below each other with the same axis. Measurements come first, in the colours that they have in the structure.
+  const shown = has('properties') ? (s.properties ?? []) : []
+  let ps: Float64Array[] = []
+  if (has('properties')) {
+    if (!shown.length) notes.push('The panel "properties" needs a list of them in the settings.')
+    else try { if (pre.properties instanceof Error) throw pre.properties; ps = pre.properties ?? propertiesOf(t, shown) } catch (e) { notes.push((e as Error).message) }
+  }
+  const lines = [
+    ...(has('timeseries') ? ms.map((_, i) => (b: Box, hide: boolean) => strip(b, s, i, vs[i], fs, th, hide)) : []),
+    ...ps.flatMap((v, i) => (fixed(v) ? [] : [{ v, i }])).map(({ v, i }) => (b: Box, hide: boolean) => propertyStrip(b, s, shown[i], v, fs, th, hide)),
+  ]
+  if (has('timeseries') && !ms.length) notes.push('The time series needs a measurement.')
+  const one = fs * (lines.length > 2 ? 6.5 : 8), more = fs * extraMargin(ps.filter(v => !fixed(v)), one, fs)
+  if (lines.length) {
+    const g = fs * 1.7, h = lines.length * one + (lines.length - 1) * g + fs * 4.4
+    let g2 = ''
+    lines.forEach((draw, i) => { const p = draw({ x: fs * 4.4 + more, y: y + fs * 1.4 + i * (one + g), w: W - fs * 6 - more, h: one }, i < lines.length - 1); g2 += p.svg + cursor(p) })
+    slots.push({ b: { x: 0, y, w: W, h }, svg: g2 })
+    y += h + gap * 0.7
   }
   if (ads && q) {
     // Both share the time axis, so they are drawn at the same width.
-    const both = has('heights') && has('coverage'), ax = timeAxis(s, ads.frames), x = fs * 4.4, w = W - fs * 9.6
+    const both = has('heights') && has('coverage'), ax = timeAxis(s, ads.frames), x = fs * 4.4 + more, w = W - fs * 9.6 - more
     const wide = (h: number, foot: number, draw: (b: Box) => Plot) => { const p = draw({ x, y: y + fs * 1.4, w, h: h - fs * (1.4 + foot) }); slots.push({ b: { x: 0, y, w: W, h }, svg: p.svg + cursor(p) }); y += h + (foot > 2 ? gap * 0.7 : 0) }
     if (has('heights')) wide(fs * (both ? 15.5 : 18.5), both ? 0.8 : 4, b => heightMap(b, ads, q, ax, fs, th, both))
     if (has('coverage')) wide(fs * 13, 4, b => coveragePlot(b, ads, q, ax, fs, th))
   }
   while (small.length) row(small.splice(0, small.length === per + 1 ? per - 1 : per))
   const H = Math.max(y - gap * 0.7, fs * 4)
-  for (let i = 0; i < ms.length; i++) {
-    const k = kindOf(ms[i]), q = summary(vs[i], k), d = k === 'distance' ? 2 : 1
-    caption.push(`${ms[i].label}: ${q.mean.toFixed(d).replace('-', '−')} ± ${q.sd.toFixed(d)}${k === 'distance' ? ' Å' : '°'} (${k === 'dihedral' ? 'circular ' : ''}mean ± SD of ${q.n} frames, not a standard error${k === 'dihedral' && q.sd > 60 ? '; the distribution is broad, so the mean is not a typical value' : ''}).`)
+  const say = (name: string, v: Float64Array, kind: Kind | 'scalar', unit: string, digits: number) => {
+    const q = average(v, kind), drift = driftText(name, q, unit)
+    caption.push(`${name}: ${meanText(q, unit, digits)}.${drift ? ` ${drift}` : ''}`)
+    if (drift) notes.push(drift)
   }
+  if (ms.length || ps.length) caption.push(s.average ? `Means are over the ${to - from} frames from ${time(from)} to ${time(to - 1)}${lines.length ? ' (grey)' : ''}.` : `Means are over all ${F} frames.`)
+  ms.forEach((m, i) => { const k = kindOf(m); say(m.label, cut[i], k, unitOf(k), k === 'distance' ? 2 : 1) })
+  ps.forEach((v, i) => { if (fixed(v)) { caption.push(`${propertyName(shown[i])}: ${+v[0].toPrecision(6)} ${unitOfProperty(shown[i])} in every frame.`.replace('  ', ' ')); return } const w = v.subarray(from, to); say(propertyName(shown[i]), w, 'scalar', unitOfProperty(shown[i]), digitsFor(average(w, 'scalar').sd)) })
+  if (ps.length && shown.includes('rmsd')) caption.push('RMSD: distance of the atoms other than hydrogen of the largest molecule, or of the surface, from their places in the first frame, after the best shift and, for a molecule, the best turn.')
   const letters = slots.length > 1 ? slots.map((q, i) => `<text x="${n2(q.b.x)}" y="${n2(q.b.y + fs * 1.1)}" font-size="${n2(fs * 1.25)}" font-weight="700" fill="${th.ink}">${'abcdefghij'[i]}</text>`).join('') : ''
   const heightMm = H / MM
   return {

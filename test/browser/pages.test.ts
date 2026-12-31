@@ -105,3 +105,34 @@ test('the 3D views are not empty', async () => {
   const png = await p.locator('#view').screenshot()
   assert.ok(png.length > 20_000, `${png.length} bytes`)
 })
+
+for (const [name, size] of [['a phone', PHONE], ['a desktop', DESK]] as const) {
+  test(`the averaged frames are chosen on the time axis, and the plots go to a moment, on ${name}`, async () => {
+    const p = await open('viewer.html#box', size)
+    await p.waitForSelector('#strips svg'); await p.waitForSelector('#fig svg')
+    const all = (await p.textContent('#spantext'))!, bar = p.locator('#spanbar')
+    assert.match(all, /全体/)
+    // The whole run contains the settling, and the page says so.
+    assert.match(await p.innerText('#list .m small'), /まだ落ち着いていない部分/)
+    await bar.scrollIntoViewIfNeeded()
+    const b = (await bar.boundingBox())!, y = b.y + b.height / 2
+    await p.mouse.move(b.x + b.width * 0.25, y); await p.mouse.down(); await p.mouse.move(b.x + b.width * 0.6, y); await p.mouse.move(b.x + b.width + 9, y); await p.mouse.up()
+    assert.match((await p.textContent('#spantext'))!, /50〜200 ps \(301コマ\)/)
+    assert.equal(await p.textContent('#now'), '0 ps')
+    assert.match(await p.innerText('#list .m small'), /平均 [01]\.\d+ ± 0\.00\d+ g\/cm³/)
+    await p.waitForFunction(() => /from 50 ps to 200 ps/.test(document.querySelector('#caption')!.textContent!))
+    // The left edge is moved on its own.
+    await p.mouse.move(b.x + b.width * 0.25, y); await p.mouse.down(); await p.mouse.move(b.x + b.width * 0.5, y); await p.mouse.up()
+    assert.match((await p.textContent('#spantext'))!, /100〜200 ps/)
+    // Pressing a plot shows that moment and leaves the interval alone.
+    const s = (await p.locator('#strips').boundingBox())!
+    await p.mouse.click(b.x + b.width * 0.75, s.y + 60)
+    await p.waitForFunction(() => document.querySelector('#now')!.textContent === '150 ps')
+    assert.match((await p.textContent('#spantext'))!, /100〜200 ps/)
+    await p.click('#spanto')
+    assert.match((await p.textContent('#spantext'))!, /100〜150 ps/)
+    await p.click('#spanall')
+    assert.equal(await p.textContent('#spantext'), all)
+    assert.ok(await fits(p))
+  })
+}

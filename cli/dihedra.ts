@@ -2,7 +2,7 @@
 import { readFile, realpath, writeFile } from 'node:fs/promises'
 import { parseArgs } from 'node:util'
 import { parseFrames, parseRange, toGif } from './movie.ts'
-import { adsorptionFor, openTrajectory, rdfOf, sparse } from './open.ts'
+import { adsorptionFor, openTrajectory, propertiesFor, rdfOf, sparse } from './open.ts'
 import { toPng } from './png.ts'
 import { atomTable, bonding, buildFigure, checkNames, describe, measureAll, NAMES_WARNING, normalizeSpec, parseAtoms, seriesFrom } from '../src/index.ts'
 
@@ -16,6 +16,8 @@ const USAGE = `Usage:
   dihedra spec    <trajectory> [<i,j[,k[,l]]> …]        a complete figure spec with every default, as JSON to edit
   dihedra figure  <trajectory> <spec.json> -o fig.png   the same figure as the app, and a JSON report
       "adsorption": {} in the spec adds the panels for molecules on a surface
+      "average": {"start": 60, "stop": 300} takes all means from frames 60 to 299, and shades them
+      "properties": ["density", "rmsd", "file:energy"] in the spec and "properties" in figure.panels add them against time
       -o ends in .svg, .png or .gif. A GIF shows the figure over time, with the frame marked in the plots against time
       --dpi <number>       600 for .png and 100 for .gif if not given; 150 is enough to look at
       --frames <a:b:step>  frames of a GIF, b not included; if not given, evenly spread and at most 200
@@ -108,13 +110,13 @@ async function main(argv: string[]): Promise<void> {
       const t = await sparse(source), spec = normalizeSpec(raw, t), notes = [...source.warnings]
       const chosen = type === 'gif' ? parseFrames(values.frames, source.length) : null
       const pre: Parameters<typeof buildFigure>[2] = {
-        series: await seriesFrom(source, spec.measurements), adsorption: await adsorptionFor(source, spec),
+        series: await seriesFrom(source, spec.measurements), adsorption: await adsorptionFor(source, spec), properties: await propertiesFor(source, spec),
         // Pixels do not grow with the number of atoms, so a PNG may show far more of them than an SVG.
         atomLimit: type === 'svg' ? undefined : PIXEL_ATOMS,
       }
       await t.load(spec.frame)
       if (spec.figure.panels.includes('rdf')) {
-        const r = await rdfOf(source, spec.figure)
+        const r = await rdfOf(source, spec)
         if (r instanceof Error) { notes.push(`Left out: ${r.message}`); spec.figure.panels = spec.figure.panels.filter(p => p !== 'rdf') } else pre.rdf = r
       }
       let fig, img, more: Record<string, unknown> = {}
@@ -130,7 +132,7 @@ async function main(argv: string[]): Promise<void> {
       // Remarks about the surface come with a result. Everything else in the notes explains a missing panel.
       const remarks = pre.adsorption instanceof Error ? [] : (pre.adsorption?.notes ?? [])
       const hint = (n: string) => (type === 'svg' && /shows more than/.test(n) ? `${n} A .png may show ${PIXEL_ATOMS}.` : n)
-      notes.push(...fig.notes.map(n => (remarks.includes(n) ? n : `Left out: ${hint(n)}`)), ...(img?.notes ?? []), ...(chosen?.notes ?? []))
+      notes.push(...fig.notes.map(n => (remarks.includes(n) || / (still drifts within|has not settled at the start of) the averaged frames: /.test(n) ? n : `Left out: ${hint(n)}`)), ...(img?.notes ?? []), ...(chosen?.notes ?? []))
       await save(values.output!, img?.data ?? fig.svg, inputs)
       console.log(JSON.stringify({
         output: values.output, widthMm: fig.widthMm, heightMm: +fig.heightMm.toFixed(1), ...(img ? { pixels: img.pixels, dpi } : {}), ...more, ...from,

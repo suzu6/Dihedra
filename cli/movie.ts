@@ -30,7 +30,7 @@ export function parseFrames(text: string | undefined, n: number): { frames: numb
 /** The figure at each frame, as an endless GIF. A line in the plots against time marks the frame that the structure shows. */
 export async function toGif(t: Awaited<ReturnType<typeof sparse>>, spec: Spec, known: Parameters<typeof buildFigure>[2], frames: number[], fps: number, dpi: number): Promise<{ data: Uint8Array; pixels: number[]; fps: number; fig: Figure; notes: string[] }> {
   const { panels } = spec.figure
-  const moves = panels.includes('structure') || (panels.includes('timeseries') && spec.measurements.length) || (known?.adsorption && !(known.adsorption instanceof Error) && (panels.includes('heights') || panels.includes('coverage')))
+  const moves = panels.includes('structure') || (panels.includes('timeseries') && spec.measurements.length) || (panels.includes('properties') && spec.properties?.length) || (known?.adsorption && !(known.adsorption instanceof Error) && (panels.includes('heights') || panels.includes('coverage')))
   if (!moves) throw new Error('Nothing in this figure moves. Add "structure" to figure.panels, "timeseries" with a measurement, or "heights" with adsorption.')
   // What does not depend on the frame is computed once, and only one frame besides the first is held at a time.
   const scene = new Scene(t)

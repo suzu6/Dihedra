@@ -1,8 +1,9 @@
 import type { Measurement, Trajectory } from './core/types.ts'
 import { kindOf } from './core/measure.ts'
+import { isProperty, type PropertyId } from './core/properties.ts'
 import { ADSORPTION_DEFAULTS, DZ, type AdsorptionOptions } from './core/adsorption.ts'
 
-export type PanelKind = 'structure' | 'timeseries' | 'distribution' | 'fes' | 'rdf' | 'heights' | 'coverage' | 'profile' | 'tilt'
+export type PanelKind = 'structure' | 'timeseries' | 'distribution' | 'fes' | 'rdf' | 'heights' | 'coverage' | 'profile' | 'tilt' | 'properties'
 export type View = {
   /** Rows are the screen axes right, up and towards the viewer, in world coordinates. */
   rotation: number[]
@@ -38,16 +39,26 @@ export type Spec = {
   /** Time between stored frames. Without it the axis counts frames, because XYZ does not say. */
   time?: { perFrame: number; unit: string }
   measurements: Measurement[]
-  /** Molecules on a surface. Without it there are no adsorption panels. */
-  adsorption?: AdsorptionOptions
+  /** Frames that every mean, distribution, map and g(r) is taken from, counted from 0, `stop` not included. Without it, all of them. */
+  average?: { start: number; stop: number }
+  /** Numbers that the trajectory gives without choosing atoms, such as its density or an energy in the file. */
+  properties?: PropertyId[]
+  /** Molecules on a surface. Without it there are no adsorption panels. The averages follow `average`. */
+  adsorption?: Omit<AdsorptionOptions, 'start' | 'stop'>
   view: View
   figure: FigureOptions
 }
 
-export const PANELS: PanelKind[] = ['structure', 'timeseries', 'distribution', 'fes', 'rdf', 'heights', 'coverage', 'profile', 'tilt']
+export const PANELS: PanelKind[] = ['structure', 'timeseries', 'distribution', 'fes', 'rdf', 'heights', 'coverage', 'profile', 'tilt', 'properties']
 export const ADSORPTION_PANELS: PanelKind[] = ['heights', 'coverage', 'profile', 'tilt']
 export const MAX_MEASUREMENTS = 4
 export const MAX_TRACKS = 3
+export const MAX_PROPERTIES = 6
+
+/** The choices for a surface that nobody has made choices for yet. */
+export function newAdsorption(): NonNullable<Spec['adsorption']> { const { start: _, ...a } = ADSORPTION_DEFAULTS; return { ...a, track: [] } }
+/** The choices for the adsorption analysis, with the frames that the whole figure averages. */
+export const adsorptionOptions = (s: Pick<Spec, 'adsorption' | 'average'>): AdsorptionOptions => ({ ...ADSORPTION_DEFAULTS, ...s.adsorption, start: s.average?.start ?? 0, ...(s.average ? { stop: s.average.stop } : {}) })
 
 const fail = (m: string): never => { throw new Error(m) }
 const num = (v: unknown, d: number, lo: number, hi: number, what: string): number =>
@@ -97,7 +108,16 @@ export function normalizeSpec(raw: unknown, t: Trajectory): Spec {
     return out
   })
   const list = (v: unknown, what: string, ok: (x: any) => boolean, why: string, max = Infinity): any[] => (Array.isArray(v) && v.length <= max && v.every(ok) ? [...new Set(v)] : fail(`${what} must be a list of ${why}.`))
-  let adsorption: AdsorptionOptions | undefined
+  const F = t.frames.length, whole = (v: unknown, d: number, lo: number, hi: number, what: string) => { const x = num(v, d, lo, hi, what); return Number.isInteger(x) ? x : fail(`${what} must be a whole number.`) }
+  let average: Spec['average']
+  if (s.average !== undefined && s.average !== null) {
+    const start = whole(s.average.start, 0, 0, F - 1, 'average.start')
+    average = { start, stop: whole(s.average.stop, F, start + 1, F, 'average.stop') }
+    if (s.adsorption?.start !== undefined) fail('Give the averaged frames in average only, and leave out adsorption.start.')
+  } else if (s.adsorption?.start !== undefined) average = { start: Math.round(num(s.adsorption.start, 0, 0, F - 1, 'adsorption.start')), stop: F }
+  if (average && !average.start && average.stop === F) average = undefined
+  if (s.properties !== undefined && (!Array.isArray(s.properties) || s.properties.length > MAX_PROPERTIES || !s.properties.every(isProperty))) fail(`properties must be a list of at most ${MAX_PROPERTIES} of density, volume, rmsd and file:<name>, where the name is one that the file uses, such as file:energy.`)
+  let adsorption: Spec['adsorption']
   if (s.adsorption !== undefined && s.adsorption !== null) {
     const a = s.adsorption, D = ADSORPTION_DEFAULTS, S = a.surface ?? 'auto', X = a.axis ?? 'auto'
     const local = (v: unknown, what: string): number[] => { const l = list(v, what, x => Number.isInteger(x) && x >= 0 && x < t.n, 'atom numbers within the molecule, from 0'); return l.length ? l : fail(`${what} is empty.`) }
@@ -108,7 +128,6 @@ export function normalizeSpec(raw: unknown, t: Trajectory): Spec {
       cutoff: a.cutoff === undefined || a.cutoff === 'auto' ? 'auto' : +(Math.round(num(a.cutoff, 5, 0.5, 30, 'adsorption.cutoff') / DZ) * DZ).toFixed(1),
       axis: typeof X === 'object' ? { from: local(X.from, 'adsorption.axis.from'), to: local(X.to, 'adsorption.axis.to') } : pick<'auto' | 'long' | 'normal'>(X, 'auto', ['auto', 'long', 'normal'], 'adsorption.axis'),
       height: pick(a.height, D.height, ['auto', 'plane', 'nearest'], 'adsorption.height'),
-      start: Math.round(num(a.start, 0, 0, t.frames.length - 1, 'adsorption.start')),
       track: list(a.track ?? [], 'adsorption.track', x => Number.isInteger(x) && x >= 0 && x < t.n, `at most ${MAX_TRACKS} atoms`, MAX_TRACKS),
     }
   }
@@ -123,6 +142,8 @@ export function normalizeSpec(raw: unknown, t: Trajectory): Spec {
     frame: Math.round(num(s.frame, 0, 0, t.frames.length - 1, 'frame')),
     ...(s.time ? { time: { perFrame: num(s.time.perFrame, 1, 1e-12, 1e12, 'time.perFrame'), unit: String(s.time.unit ?? 'ps').slice(0, 12) } } : {}),
     measurements,
+    ...(average ? { average } : {}),
+    ...(s.properties ? { properties: [...new Set(s.properties as PropertyId[])] } : {}),
     ...(adsorption ? { adsorption } : {}),
     view: normalizeView(s.view, fit(t)),
     figure: {
