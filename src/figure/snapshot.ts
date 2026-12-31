@@ -48,6 +48,7 @@ export function snapshot(sc: Scene, frame: number, v: View, ms: Measurement[], b
   const h = sc.halfBonds(frame, v)
   for (let o = 0; o < h.length; o += 7) {
     const i = h[o], rb = sc.bondRadius(i, v), ra = sc.radius(i, v)
+    if (!rb) continue
     const d = [h[o + 4] - h[o + 1], h[o + 5] - h[o + 2], h[o + 6] - h[o + 3]]
     const len = Math.hypot(...d), s = Math.sqrt(Math.max(0, ra * ra - rb * rb)) / len
     if (s >= 1) continue

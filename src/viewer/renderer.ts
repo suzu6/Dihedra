@@ -2,6 +2,7 @@ import type { Scene } from '../figure/scene.ts'
 import { backdrop, type View } from '../spec.ts'
 import { fogPerAngstrom } from '../figure/scene.ts'
 import { invert } from '../core/cell.ts'
+import { channels, COMMON, program, SHADE, shine, SHINE, type Prog, type Shine } from './shade.ts'
 
 const IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1]
 
@@ -9,10 +10,6 @@ const IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1]
  * Orthographic WebGL2 renderer. A ball is a camera-facing square whose pixels compute the exact sphere, and a stick
  * does the same for a cylinder. That is 4 vertices per atom whatever the zoom, and the outlines stay round.
  */
-const COMMON = `#version 300 es
-precision highp float;
-uniform mat3 uR; uniform vec3 uC; uniform vec2 uS; uniform float uDepth;
-`
 const BALL_V = COMMON + `
 layout(location=0) in vec3 aPos; layout(location=1) in float aRad; layout(location=2) in vec3 aCol;
 out vec2 vUv; flat out float vZ, vR; flat out vec3 vCol;
@@ -22,18 +19,6 @@ void main(){
   vUv = q * 1.06; vZ = p.z; vR = aRad; vCol = aCol;
   gl_Position = aRad > 0. ? vec4((p.xy + vUv * aRad) * uS, 0., 1.) : vec4(2., 2., 2., 1.);
 }`
-const SHADE = `
-uniform float uFlat; uniform vec3 uBg, uEdge; uniform float uFog; out vec4 o;
-vec3 shade(vec3 c, vec3 n, float z, float rim){
-  vec3 L = normalize(vec3(-.45,.6,.75));
-  float d = max(dot(n, L), 0.);
-  vec3 soft = c * (.42 + .68 * d) + .28 * pow(max(dot(reflect(-L, n), vec3(0.,0.,1.)), 0.), 24.);
-  vec3 r = mix(soft, c * (.86 + .14 * step(.35, d)), uFlat);
-  r = mix(r, uEdge, rim * mix(.35, 1., uFlat));
-  return mix(r, uBg, clamp(-z * uFog, 0., .7));
-}
-float depth(float z){ return clamp(.5 - z / (2. * uDepth), 0., 1.); }
-`
 const BALL_F = COMMON + SHADE + `
 in vec2 vUv; flat in float vZ, vR; flat in vec3 vCol;
 void main(){
@@ -157,16 +142,17 @@ export class Renderer {
     if (n % ROW) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, full, n % ROW, 1, format, type, a, full * ROW * per)
   }
 
-  resize(): void {
+  private resize(size?: [number, number]): void {
     const r = Math.min(2, devicePixelRatio || 1), c = this.canvas
-    const [w, h] = [Math.max(1, Math.round(c.clientWidth * r)), Math.max(1, Math.round(c.clientHeight * r))]
+    const [w, h] = size ?? [Math.max(1, Math.round(c.clientWidth * r)), Math.max(1, Math.round(c.clientHeight * r))]
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h }
   }
 
-  draw(frame: number, v: View): void {
+  /** `size` is in pixels, in place of what the canvas fills on the page. */
+  draw(frame: number, v: View, size?: [number, number]): void {
     const { gl, scene: s } = this
     if (!s) return
-    const style = `${v.solvent}|${v.atomScale}`
+    const style = `${v.solvent}|${v.atomScale}|${v.spheres}|${v.bondScale}`
     if (style !== this.styleKey) {
       this.styleKey = style; this.frameKey = ''
       const r = new Float32Array(s.t.n)
@@ -191,9 +177,9 @@ export class Renderer {
         gl.bindBuffer(gl.ARRAY_BUFFER, this.bond); gl.bufferData(gl.ARRAY_BUFFER, b, gl.DYNAMIC_DRAW)
       }
     }
-    this.resize()
+    this.resize(size)
     const { width: W, height: H } = this.canvas
-    const { dark, color } = backdrop(v), rgb = parseInt(color.slice(1), 16), bg = [rgb >> 16, (rgb >> 8) & 255, rgb & 255].map(c => c / 255), cell = s.t.cells[frame]
+    const { dark, color } = backdrop(v), bg = channels(color), cell = s.t.cells[frame]
     gl.viewport(0, 0, W, H); gl.clearColor(bg[0], bg[1], bg[2], 1); gl.enable(gl.DEPTH_TEST); gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE)
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
     const k = 1 / v.extent, m = Math.min(W, H)
@@ -204,6 +190,7 @@ export class Renderer {
       gl.uniform3f(p.u('uC'), v.center[0], v.center[1], v.center[2]); gl.uniform2f(p.u('uS'), (k * m) / W, (k * m) / H)
       gl.uniform1f(p.u('uDepth'), this.depth); gl.uniform1f(p.u('uFlat'), v.style === 'flat' ? 1 : 0)
       gl.uniform3f(p.u('uBg'), bg[0], bg[1], bg[2]); gl.uniform1f(p.u('uFog'), fogPerAngstrom(s.t.n, v))
+      shine(gl, p, this.shine)
       if (dark) gl.uniform3f(p.u('uEdge'), 0.02, 0.03, 0.04); else gl.uniform3f(p.u('uEdge'), 0.12, 0.14, 0.16)
       gl.bindVertexArray(vao)
       if (more) more(); else gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n)
@@ -224,6 +211,7 @@ export class Renderer {
     })
     gl.bindVertexArray(null)
   }
+  shine: Shine = SHINE
   /** Whether bonds are drawn, and the edges of the cell. */
   bonds = true
   cell = false
@@ -241,19 +229,4 @@ export class Renderer {
     const e = this.gl.getExtension('WEBGL_debug_renderer_info')
     return String(this.gl.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : this.gl.RENDERER))
   }
-}
-
-type Prog = { id: WebGLProgram; u: (n: string) => WebGLUniformLocation | null }
-function program(gl: WebGL2RenderingContext, v: string, f: string): Prog {
-  const id = gl.createProgram()!
-  for (const [type, src] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]] as const) {
-    const s = gl.createShader(type)!
-    gl.shaderSource(s, src); gl.compileShader(s)
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(`Shader: ${gl.getShaderInfoLog(s)}`)
-    gl.attachShader(id, s)
-  }
-  gl.linkProgram(id)
-  if (!gl.getProgramParameter(id, gl.LINK_STATUS)) throw new Error(`Program: ${gl.getProgramInfoLog(id)}`)
-  const cache = new Map<string, WebGLUniformLocation | null>()
-  return { id, u: n => { if (!cache.has(n)) cache.set(n, gl.getUniformLocation(id, n)); return cache.get(n)! } }
 }

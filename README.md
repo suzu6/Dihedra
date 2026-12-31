@@ -31,8 +31,9 @@ viewer.play()
 ```
 
 - `load()` takes `fromArrays()`, any other source of frames, or a trajectory in memory. A single structure is a trajectory of one frame. `openFiles(files)` reads the formats in the [table below](#files) from a file input.
-- `set()` changes the look at any time: `view` (direction, zoom, `background` such as `#f4f5f6`, style, water), `selection`, `lines` (2 to 4 atoms with their distance or angle), `marks` (circled atoms), `colors`, `bonds`, `cell`, `speed` and `loop`.
-- `seek(frame)`, `play()`, `pause()`, `fit()` and `image()`, a PNG of what is on screen. `frame`, `length`, `playing`, `selection` and `view` tell the present state.
+- `set()` changes the look at any time: `view` (direction, zoom, `background` such as `#f4f5f6`, style, water, `spheres: 'vdw'` for a space-filling model, `bondScale`), `selection`, `lines` (2 to 4 atoms with their distance or angle), `marks` (circled atoms), `labels` (a text at an atom, or in the middle of several), `colors` and `sizes` of single atoms, `gloss` from 0 (matte) to 1 (polished), `light` (`direct`, `ambient`, `color`), `bonds`, `cell`, `speed` and `loop`.
+- `view.rotation` holds the screen axes as rows. `direction(azimuth, elevation)` makes one from angles in degrees, and a larger `view.extent` moves away. `project(point)` says where a point in Å is on the picture.
+- `seek(frame)`, `play()`, `pause()`, `fit()` and `image()`, a PNG of what is on screen. `image({ width: 1280, height: 720 })` draws it at that size, for example for the frames of a video. `frame`, `length`, `playing`, `selection` and `view` tell the present state.
 - `on()` reports `select`, `pick`, `frame`, `view`, `stop` and `error`. Only what the reader and playback do is reported, not what your code sets, so two viewers can follow each other without an echo.
 - Bonds are guessed from distances in every frame. If you know them, say so: `load(source, { bonds: [[0, 1], [0, 2]] })`.
 - `pageScroll: true` leaves the wheel and vertical swipes to the page.

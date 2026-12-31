@@ -99,3 +99,13 @@ test('axis titles stay inside the figure, also beside long tick labels', () => {
     assert.doesNotMatch(f.svg, /⁻/)
   }
 })
+
+test('van der Waals balls hide the bonds of the structure panel, and bondScale 0 leaves them out', () => {
+  const draw = (view: object) => buildFigure(ala, normalizeSpec({ view, figure: { panels: ['structure'] } }, ala)).svg
+  const r = (svg: string) => Math.max(...[...svg.matchAll(/<circle [^>]* r="([\d.]+)" fill="url/g)].map(m => +m[1])), lines = (svg: string) => svg.match(/<line /g)?.length ?? 0
+  const [small, vdw, bare] = [draw({}), draw({ spheres: 'vdw' }), draw({ bondScale: 0 })]
+  // Carbon: 1.7 Å against 0.14 + 0.32 × 0.76 Å.
+  assert.ok(Math.abs(r(vdw) / r(small) - 1.7 / 0.3832) < 0.05, `${r(vdw)} ${r(small)}`)
+  assert.ok(lines(small) > 60); assert.equal(lines(vdw), 0); assert.equal(lines(bare), 0); assert.equal(r(bare), r(small))
+  assert.throws(() => draw({ spheres: 'big' }), /view.spheres/)
+})

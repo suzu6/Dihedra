@@ -1,7 +1,7 @@
 import type { Trajectory } from '../core/types.ts'
 import type { View } from '../spec.ts'
 import { findBonds, metalMask, waterMask, without } from '../core/bonds.ts'
-import { covalentRadius, elementColor } from '../core/elements.ts'
+import { covalentRadius, elementColor, vdwRadius } from '../core/elements.ts'
 import { minImage } from '../core/cell.ts'
 
 /** Above this many atoms bonds are not searched for, and atoms are drawn larger instead. */
@@ -20,12 +20,15 @@ export class Scene {
   /** How many frames of bonds to keep. */
   keep = 64
   private radii: Float32Array
+  private vdw: Float32Array
+  /** Size of each atom relative to the others, or null when all are drawn alike. */
+  sizes: Float32Array | null = null
   private cache = new Map<number, Uint32Array>()
   /** `first` is the bonds of frame 0, when they are known already. */
   constructor(t: Trajectory, first?: Uint32Array) {
     this.t = t
     this.colors = t.symbols.map(elementColor)
-    this.radii = Float32Array.from(t.symbols, covalentRadius)
+    this.radii = Float32Array.from(t.symbols, covalentRadius); this.vdw = Float32Array.from(t.symbols, vdwRadius)
     first ??= t.n > BOND_LIMIT ? new Uint32Array() : findBonds(t.frames[0], t.symbols, t.cells[0])
     this.water = waterMask(first, t.symbols)
     this.metal = metalMask(first, t.symbols)
@@ -49,12 +52,12 @@ export class Scene {
   dropBonds(frame: number): void { this.cache.delete(frame) }
   visible(i: number, v: View): boolean { return !(this.water[i] && v.solvent === 'hide') }
   radius(i: number, v: View): number {
-    const r = this.radii[i]
-    if (this.metal[i] || this.t.n > BOND_LIMIT) return Math.min(1.6, r) * v.atomScale
-    const base = (0.14 + r * 0.32) * v.atomScale
+    const r = this.radii[i], scale = v.atomScale * (this.sizes ? this.sizes[i] : 1)
+    if (this.metal[i] || this.t.n > BOND_LIMIT) return Math.min(1.6, r) * scale
+    const base = (v.spheres === 'vdw' ? this.vdw[i] : 0.14 + r * 0.32) * scale
     return this.water[i] && v.solvent === 'thin' ? base * 0.42 : base
   }
-  bondRadius(i: number, v: View): number { return (this.water[i] && v.solvent === 'thin' ? 0.05 : 0.115) * v.atomScale }
+  bondRadius(i: number, v: View): number { return v.spheres === 'vdw' ? 0 : (this.water[i] && v.solvent === 'thin' ? 0.05 : 0.115) * v.atomScale * v.bondScale }
   /** Half bonds as [atom, ax, ay, az, bx, by, bz]. Each half starts at its own atom, so a bond across the boundary is drawn on both sides. */
   halfBonds(frame: number, v: View): Float32Array {
     const b = this.bonds(frame), p = this.t.frames[frame], mi = minImage(this.t.cells[frame])

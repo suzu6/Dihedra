@@ -1,0 +1,52 @@
+/** What the shaders of atoms, bonds and meshes have in common: the camera and the light. */
+export const COMMON = `#version 300 es
+precision highp float;
+uniform mat3 uR; uniform vec3 uC; uniform vec2 uS; uniform float uDepth;
+`
+export const SHADE = `
+uniform float uFlat, uPow; uniform vec3 uBg, uEdge, uAmbient, uDirect, uShine; uniform float uFog; out vec4 o;
+vec3 shade(vec3 c, vec3 n, float z, float rim){
+  vec3 L = normalize(vec3(-.45,.6,.75));
+  float d = max(dot(n, L), 0.);
+  vec3 soft = c * (uAmbient + uDirect * d) + uShine * pow(max(dot(reflect(-L, n), vec3(0.,0.,1.)), 0.), uPow);
+  vec3 r = mix(soft, c * (.86 + .14 * step(.35, d)), uFlat);
+  r = mix(r, uEdge, rim * mix(.35, 1., uFlat));
+  return mix(r, uBg, clamp(-z * uFog, 0., .7));
+}
+float depth(float z){ return clamp(.5 - z / (2. * uDepth), 0., 1.); }
+`
+
+/** The light on the molecule. Each number is relative to the default, 1. */
+export type Light = {
+  /** From the upper left. More of it makes shadows and highlights stronger. */
+  direct?: number
+  /** From everywhere. More of it makes the picture flatter. */
+  ambient?: number
+  /** Colour of the direct light, such as #ffe8d0. */
+  color?: string
+}
+export type Shine = { gloss: number; light: Light }
+export const SHINE: Shine = { gloss: 0.3, light: {} }
+/** Sets how surfaces answer to light. Gloss makes the highlight stronger and smaller together, as on a smoother surface. */
+export function shine(gl: WebGL2RenderingContext, p: Prog, { gloss, light: { direct = 1, ambient = 1, color = '#ffffff' } }: Shine): void {
+  const rgb = channels(color), times = (k: number) => rgb.map(c => c * direct * k)
+  gl.uniform1f(p.u('uPow'), 12 * 2 ** (gloss / 0.3)); gl.uniform3fv(p.u('uAmbient'), Array(3).fill(0.42 * ambient))
+  gl.uniform3fv(p.u('uDirect'), times(0.68)); gl.uniform3fv(p.u('uShine'), times((0.28 * gloss) / 0.3))
+}
+/** Red, green and blue from 0 to 1. */
+export const channels = (hex: string): number[] => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+
+export type Prog = { id: WebGLProgram; u: (n: string) => WebGLUniformLocation | null }
+export function program(gl: WebGL2RenderingContext, v: string, f: string): Prog {
+  const id = gl.createProgram()!
+  for (const [type, src] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]] as const) {
+    const s = gl.createShader(type)!
+    gl.shaderSource(s, src); gl.compileShader(s)
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(`Shader: ${gl.getShaderInfoLog(s)}`)
+    gl.attachShader(id, s)
+  }
+  gl.linkProgram(id)
+  if (!gl.getProgramParameter(id, gl.LINK_STATUS)) throw new Error(`Program: ${gl.getProgramInfoLog(id)}`)
+  const cache = new Map<string, WebGLUniformLocation | null>()
+  return { id, u: n => { if (!cache.has(n)) cache.set(n, gl.getUniformLocation(id, n)); return cache.get(n)! } }
+}

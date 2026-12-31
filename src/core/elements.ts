@@ -9,6 +9,14 @@ const COVALENT = [0.7, 0.31, 0.28, 1.28, 0.96, 0.84, 0.76, 0.71, 0.66, 0.57, 0.5
   1.92, 1.92, 1.89, 1.9, 1.87, 1.87, 1.75, 1.7, 1.62, 1.51, 1.44, 1.41, 1.36, 1.36, 1.32, 1.45, 1.46, 1.48, 1.4, 1.5, 1.5, 2.6, 2.21, 2.15,
   2.06, 2, 1.96, 1.9, 1.87, 1.8, 1.69]
 
+/** Van der Waals radii in Å from Bondi, J. Phys. Chem. 1964, 68, 441, and for the main group Mantina et al., J. Phys. Chem. A 2009, 113, 5806. */
+const VDW: Record<string, number> = {
+  H: 1.2, He: 1.4, Li: 1.82, Be: 1.53, B: 1.92, C: 1.7, N: 1.55, O: 1.52, F: 1.47, Ne: 1.54, Na: 2.27, Mg: 1.73, Al: 1.84, Si: 2.1,
+  P: 1.8, S: 1.8, Cl: 1.75, Ar: 1.88, K: 2.75, Ca: 2.31, Ni: 1.63, Cu: 1.4, Zn: 1.39, Ga: 1.87, Ge: 2.11, As: 1.85, Se: 1.9, Br: 1.85,
+  Kr: 2.02, Rb: 3.03, Sr: 2.49, Pd: 1.63, Ag: 1.72, Cd: 1.58, In: 1.93, Sn: 2.17, Sb: 2.06, Te: 2.06, I: 1.98, Xe: 2.16, Cs: 3.43,
+  Ba: 2.68, Pt: 1.75, Au: 1.66, Hg: 1.55, Tl: 1.96, Pb: 2.02, Bi: 2.07, Po: 1.97, At: 2.02, Rn: 2.2, Fr: 3.48, Ra: 2.83, U: 1.86,
+}
+
 /** Standard atomic weights for Z = 0…96. Unknown elements count as carbon. */
 const MASS = [12.011, 1.008, 4.003, 6.94, 9.012, 10.81, 12.011, 14.007, 15.999, 18.998, 20.18, 22.99, 24.305, 26.982, 28.085, 30.974, 32.06, 35.45, 39.948, 39.098, 40.078,
   44.956, 47.867, 50.941, 51.996, 54.938, 55.845, 58.933, 58.693, 63.546, 65.38, 69.723, 72.63, 74.922, 78.971, 79.904, 83.798, 85.468, 87.62,
@@ -34,6 +42,8 @@ export function toSymbol(raw: string): string {
   return Z.has(two[0]) ? two[0] : 'X'
 }
 export const covalentRadius = (s: string): number => COVALENT[Z.get(s) ?? 0] ?? 1.5
+/** 2 Å where neither source has a value, as for most transition metals. */
+export const vdwRadius = (s: string): number => VDW[s] ?? 2
 export const atomicMass = (s: string): number => MASS[Z.get(s) ?? 0] ?? 12.011
 export const elementColor = (s: string): string => COLORS[s] ?? '#c06fb0'
 const NOT_METAL = new Set('X H He B C N O F Ne Si P S Cl Ar Ge As Se Br Kr Sb Te I Xe At Rn'.split(' '))
