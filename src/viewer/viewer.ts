@@ -31,7 +31,7 @@ export type Look = {
   sizes: ArrayLike<number> | null
   /** Surfaces such as orbitals, made by `dihedra/meshes`. null: none. */
   meshes: Drawing | null
-  /** From 0, matte, to 1, polished. Default 0.3. */
+  /** From 0, matte, to 1, polished. Default 0.3. Only the view style `soft` has gloss, and light. */
   gloss: number
   light: Light
   bonds: boolean

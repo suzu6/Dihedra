@@ -10,7 +10,8 @@ export type View = {
   center: number[]
   /** Å from the centre to the nearer edge of the picture. Smaller zooms in. */
   extent: number
-  style: 'soft' | 'flat'
+  /** Outlined with flat colours, or shaded like solid balls. */
+  style: 'flat' | 'soft'
   /** A colour such as #f4f5f6 lets the picture blend into a page. */
   background: 'white' | 'dark' | `#${string}`
   solvent: 'show' | 'thin' | 'hide'
@@ -77,7 +78,7 @@ export function normalizeView(raw: unknown, auto: { center: number[]; extent: nu
     rotation: vec(v.rotation, [1, 0, 0, 0, 1, 0, 0, 0, 1], 'view.rotation'),
     center: vec(v.center, auto.center, 'view.center'),
     extent: num(v.extent, auto.extent, 0.1, 1e6, 'view.extent'),
-    style: pick(v.style, 'soft', ['soft', 'flat'], 'view.style'),
+    style: pick(v.style, 'flat', ['flat', 'soft'], 'view.style'),
     background: isHex(v.background) ? v.background : v.background === undefined || v.background === 'white' || v.background === 'dark' ? v.background ?? 'white' : fail('view.background must be white, dark or a colour such as #f4f5f6.'),
     solvent: pick(v.solvent, 'thin', ['show', 'thin', 'hide'], 'view.solvent'),
     atomScale: num(v.atomScale, 1, 0.2, 4, 'view.atomScale'),

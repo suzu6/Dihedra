@@ -1,19 +1,30 @@
 import type { Surface } from '../core/isosurface.ts'
+import { INK, TONE } from '../figure/scene.ts'
 
 /** What the shaders of atoms, bonds and meshes have in common: the camera and the light. */
 export const COMMON = `#version 300 es
 precision highp float;
 uniform mat3 uR; uniform vec3 uC; uniform vec2 uS; uniform float uDepth;
+uniform float uLine, uPx; // Å: the widest outline, 0 without outlines, and a pixel
+float ink(float r){ r = max(r, ${INK.least}); return min(uLine, ${INK.width} * r * min(1., r / max(${INK.small} * uLine, 1e-6))); }
+// How far a square or a stick reaches beyond the rim: the outline, and half a pixel for a smooth edge. Atoms smaller than a few pixels get
+// less of that, because with many of them it is most of what the GPU has to fill.
+float reach(float r){ return ink(r) + min(.5 * uPx, .25 * r); }
 `
 export const SHADE = `
 uniform float uFlat, uPow; uniform vec3 uBg, uEdge, uAmbient, uDirect, uShine; uniform float uFog; out vec4 o;
+vec3 fog(vec3 c, float z){ return mix(c, uBg, clamp(-z * uFog, 0., .7)); }
+// How far behind the rim the outline lies in Å, at 0 to 1 of its width.
+float behind(float e){ e = clamp(e, 0., 1.); return float(${INK.near}) + float(${INK.far - INK.near}) * e * e; }
 vec3 shade(vec3 c, vec3 n, float z, float rim){
+  if (uFlat > .5) {
+    float e = length(n.xy - vec2(${TONE.x}, ${TONE.y})) - ${TONE.r}, w = max(fwidth(e), 1e-4);
+    return fog(mix(c * (1. - ${TONE.dark} * clamp(e / w + .5, 0., 1.)), uEdge, rim), z);
+  }
   vec3 L = normalize(vec3(-.45,.6,.75));
   float d = max(dot(n, L), 0.);
   vec3 soft = c * (uAmbient + uDirect * d) + uShine * pow(max(dot(reflect(-L, n), vec3(0.,0.,1.)), 0.), uPow);
-  vec3 r = mix(soft, c * (.86 + .14 * step(.35, d)), uFlat);
-  r = mix(r, uEdge, rim * mix(.35, 1., uFlat));
-  return mix(r, uBg, clamp(-z * uFog, 0., .7));
+  return fog(mix(soft, uEdge, rim * .35), z);
 }
 float depth(float z){ return clamp(.5 - z / (2. * uDepth), 0., 1.); }
 `

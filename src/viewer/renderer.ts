@@ -1,6 +1,6 @@
 import type { Scene } from '../figure/scene.ts'
 import { backdrop, type View } from '../spec.ts'
-import { fogPerAngstrom } from '../figure/scene.ts'
+import { fogPerAngstrom, INK } from '../figure/scene.ts'
 import { invert } from '../core/cell.ts'
 import { channels, COMMON, program, SHADE, shine, SHINE, type Drawing, type Painter, type Prog, type Shine } from './shade.ts'
 
@@ -9,6 +9,7 @@ const IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1]
 /*
  * Orthographic WebGL2 renderer. A ball is a camera-facing square whose pixels compute the exact sphere, and a stick
  * does the same for a cylinder. That is 4 vertices per atom whatever the zoom, and the outlines stay round.
+ * The square also holds the outline, which writes its own depth (see INK), so outlines need no second pass over the atoms or the picture.
  */
 const BALL_V = COMMON + `
 layout(location=0) in vec3 aPos; layout(location=1) in float aRad; layout(location=2) in vec3 aCol;
@@ -16,17 +17,19 @@ out vec2 vUv; flat out float vZ, vR; flat out vec3 vCol;
 void main(){
   vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.;
   vec3 p = uR * (aPos - uC);
-  vUv = q * 1.06; vZ = p.z; vR = aRad; vCol = aCol;
+  vUv = q * (1. + reach(aRad) / max(aRad, 1e-6)); vZ = p.z; vR = aRad; vCol = aCol;
   gl_Position = aRad > 0. ? vec4((p.xy + vUv * aRad) * uS, 0., 1.) : vec4(2., 2., 2., 1.);
 }`
 const BALL_F = COMMON + SHADE + `
 in vec2 vUv; flat in float vZ, vR; flat in vec3 vCol;
 void main(){
-  float r = length(vUv), w = fwidth(r), a = clamp((1. - r) / w + .5, 0., 1.);
+  // Distances are in Å from the rim. A pixel belongs to the ball up to the rim, and to the outline from there on.
+  float r = length(vUv), line = ink(vR), e = (r - 1.) * vR, w = uPx / vR, ball = clamp(.5 - e / uPx, 0., 1.), a = clamp(.5 + (line - e) / uPx, 0., 1.);
   if (a <= 0.) discard;
   float h = sqrt(max(0., 1. - r * r)), z = vZ + h * vR;
-  gl_FragDepth = depth(z);
-  o = vec4(shade(vCol, vec3(vUv, h), z, smoothstep(1. - 3.2 * w, 1. - 1.6 * w, r) * smoothstep(.22, .08, w)), a);
+  vec3 c = shade(vCol, vec3(vUv, h), z, (1. - uFlat) * smoothstep(1. - 3.2 * w, 1. - 1.6 * w, r) * smoothstep(.22, .08, w));
+  gl_FragDepth = depth(uLine > 0. && ball < .5 ? vZ - behind(e / line) : z);
+  o = vec4(uLine > 0. ? mix(fog(uEdge, vZ * float(${INK.fade})), c, ball) : c, a);
 }`
 // Atom data lives in textures, so a bond is only a pair of atom numbers. Each bond is drawn as two halves, one from each atom.
 const ROW = 2048
@@ -46,7 +49,7 @@ void main(){
   vec3 a = uR * (p - uC), d = uR * e * .5, b = a + d;
   vec2 t = length(d.xy) > 1e-4 ? normalize(d.xy) : vec2(1., 0.), n = vec2(-t.y, t.x);
   vL = length(d); vD = d / max(vL, 1e-6); vA = a; vR = R; vCol = c.rgb;
-  vP = a.xy + t * mix(-R, length(d.xy) + R, q.x) + n * mix(-R, R, q.y) * 1.1;
+  vP = a.xy + t * mix(-R, length(d.xy) + R, q.x) + n * mix(-1., 1., q.y) * (R + reach(R));
   gl_Position = vec4(vP * uS, 0., 1.);
 }`
 const STICK_F = COMMON + SHADE + `
@@ -57,15 +60,18 @@ void main(){
   float dz = vD.z, a = 1. - dz * dz;
   if (a < 1e-5) discard;
   float ed = dot(e, vD), b = -ed * dz, c = dot(e, e) - ed * ed - vR * vR, q = b * b - a * c;
-  if (q < 0.) discard;
-  float t = (-b + sqrt(q)) / a;
+  // As for a ball: Å from the side of the stick, and beyond it the outline at the depth of the axis.
+  float line = ink(vR), side = sqrt(max(0., vR * vR - q / a)) - vR, body = clamp(.5 - side / uPx, 0., 1.), cover = clamp(.5 + (line - side) / uPx, 0., 1.);
+  if (cover <= 0.) discard;
+  float t = (-b + sqrt(max(q, 0.))) / a;
   vec3 p = e + vec3(0., 0., t);
   float s = dot(p, vD);
   if (s < 0. || s > vL) discard;
-  vec3 n = (p - s * vD) / vR;
+  vec3 n = (p - s * vD) / max(vR, vR + side);
   float z = vA.z + p.z;
-  gl_FragDepth = depth(z);
-  o = vec4(shade(vCol, n, z, uFlat * smoothstep(.55, .3, n.z)), 1.);
+  gl_FragDepth = depth(uLine > 0. && body < .5 ? vA.z + s * dz - behind(side / line) : z);
+  vec3 k = shade(vCol, n, z, 0.);
+  o = vec4(uLine > 0. ? mix(fog(uEdge, z * float(${INK.fade})), k, body) : k, cover);
 }`
 
 // The edges of the cell: 12 lines between the 8 corners.
@@ -188,6 +194,7 @@ export class Renderer {
       gl.uniform3f(p.u('uC'), v.center[0], v.center[1], v.center[2]); gl.uniform2f(p.u('uS'), (k * m) / W, (k * m) / H)
       gl.uniform1f(p.u('uDepth'), this.depth); gl.uniform1f(p.u('uFlat'), v.style === 'flat' ? 1 : 0)
       gl.uniform3f(p.u('uBg'), bg[0], bg[1], bg[2]); gl.uniform1f(p.u('uFog'), fogPerAngstrom(s.t.n, v))
+      gl.uniform1f(p.u('uPx'), 2 / (k * m)); gl.uniform1f(p.u('uLine'), v.style === 'flat' ? (INK.most * 2) / k : 0)
       shine(gl, p, this.shine)
       if (dark) gl.uniform3f(p.u('uEdge'), 0.02, 0.03, 0.04); else gl.uniform3f(p.u('uEdge'), 0.12, 0.14, 0.16)
     }
