@@ -10,6 +10,17 @@ export const BOND_LIMIT = 1_500_000
 /** How fast atoms behind the centre fade into the background, per Å. At most 0.7. Small molecules barely need it. */
 export const fogPerAngstrom = (n: number, v: View): number => (n > 100 ? 0.55 : 0.12) / v.extent
 
+/**
+ * The outlined style, the same in both renderers. An outline lies behind the rim of its atom or bond, and the further out, the deeper:
+ * from `near` to `far` Å. So whatever is close behind covers most of it. The line is thin between bonded atoms, and full in front of
+ * other molecules and the background. `width` is relative to the radius, which counts as at least `least` Å, and the line is at most
+ * `most` of the shorter side of the picture. A radius below `small` times that makes it thinner still, so a system seen from afar does
+ * not turn black. With depth it fades `fade` times as fast as the colours, which keeps a crowded background quiet.
+ */
+export const INK = { width: 0.18, least: 0.4, most: 0.005, small: 1.8, near: 0.15, far: 1.8, fade: 1.5 }
+/** The shadow is what lies outside a circle, in radii from the centre of the ball, right and up. */
+export const TONE = { x: -0.22, y: 0.28, r: 1.05, dark: 0.2 }
+
 /** What both renderers draw: which atoms, how large, which colour, and the bonds between them. */
 export class Scene {
   readonly t: Trajectory

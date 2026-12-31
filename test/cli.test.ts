@@ -110,7 +110,7 @@ test('spec prints every setting, and figure accepts it unchanged', () => {
   assert.equal(run('spec', ALA, '4,6,8,14', '-o', p).code, 0)
   const s = JSON.parse(readFileSync(p, 'utf8'))
   assert.deepEqual(s, JSON.parse(run('spec', ALA, '4,6,8,14').out))
-  assert.deepEqual([s.measurements[0].atoms, s.figure.width, s.view.style], [[4, 6, 8, 14], 178, 'soft'])
+  assert.deepEqual([s.measurements[0].atoms, s.figure.width, s.view.style], [[4, 6, 8, 14], 178, 'flat'])
   assert.equal(run('figure', ALA, p, '-o', join(tmp, 'spec.svg')).code, 0)
 })
 

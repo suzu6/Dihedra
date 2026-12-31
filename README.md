@@ -15,6 +15,10 @@ Click atoms in a molecular dynamics trajectory, and get the publication figure o
 
 The button 分子だけ表示 hides the plots and the figure, and the molecule fills the window with its playback controls. An address opens an example like that at once: `viewer.html#co2-graphene-3d`. Without `-3d` the plots are there. The same address works in an `<iframe>` on another page.
 
+## Outlines
+
+Atoms have flat colours, one step of shadow and an outline (`"style": "flat"` in the view, 輪郭線 on the page). The width of the outline follows the depth behind it: full in front of the background and of other molecules, thin between bonded atoms. Small atoms get thinner lines, and distant lines fade first, so a crowded box stays readable. The 3D view and the figure follow the same rules. `"style": "soft"`, or 立体, shades the atoms like solid balls instead.
+
 ## Which part of the run to average
 
 The page shows what the trajectory itself says about the run, below each other on one time axis: the density or the volume of the cell, how far the large molecule or the surface has moved from the first frame, the numbers that an extended XYZ file gives per frame, such as an energy, and the atoms you measure. Press any of these plots to see the structure at that moment.
@@ -46,7 +50,7 @@ viewer.play()
 ```
 
 - `load()` takes `fromArrays()`, any other source of frames, or a trajectory in memory. A single structure is a trajectory of one frame. `openFiles(files)` reads the formats in the [table below](#files) from a file input.
-- `set()` changes the look at any time: `view` (direction, zoom, `background` such as `#f4f5f6`, style, water, `spheres: 'vdw'` for a space-filling model, `bondScale`), `selection`, `lines` (2 to 4 atoms with their distance or angle), `marks` (circled atoms), `labels` (a text at an atom, or in the middle of several), `colors` and `sizes` of single atoms, `gloss` from 0 (matte) to 1 (polished), `light` (`direct`, `ambient`, `color`), `bonds`, `cell`, `speed` and `loop`.
+- `set()` changes the look at any time: `view` (direction, zoom, `background` such as `#f4f5f6`, `style`, water, `spheres: 'vdw'` for a space-filling model, `bondScale`), `selection`, `lines` (2 to 4 atoms with their distance or angle), `marks` (circled atoms), `labels` (a text at an atom, or in the middle of several), `colors` and `sizes` of single atoms, `gloss` from 0 (matte) to 1 (polished), `light` (`direct`, `ambient`, `color`), both for `style: 'soft'`, `bonds`, `cell`, `speed` and `loop`.
 - `view.rotation` holds the screen axes as rows. `direction(azimuth, elevation)` makes one from angles in degrees, and a larger `view.extent` moves away. `project(point)` says where a point in Å is on the picture.
 - `seek(frame)`, `play()`, `pause()`, `fit()` and `image()`, a PNG of what is on screen. `image({ width: 1280, height: 720 })` draws it at that size, for example for the frames of a video. `frame`, `length`, `playing`, `selection` and `view` tell the present state.
 - `on()` reports `select`, `pick`, `frame`, `view`, `stop` and `error`. Only what the reader and playback do is reported, not what your code sets, so two viewers can follow each other without an echo.

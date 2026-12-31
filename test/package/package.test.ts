@@ -33,7 +33,7 @@ after(async () => { await browser?.close(); site?.close(); rmSync(dir, { recursi
 test('the package stays small', async t => {
   const packed = statSync(tarball).size
   t.diagnostic(`npm download ${(packed / 1e3).toFixed(0)} kB`)
-  assert.ok(packed < 190e3, `the package has ${packed} bytes`)
+  assert.ok(packed < 195e3, `the package has ${packed} bytes`)
   // Minified and compressed, as a browser downloads it.
   for (const [what, code, limit] of [
     ['viewer', "export { Viewer } from 'dihedra/viewer'", 24e3],
@@ -142,7 +142,7 @@ test('what is set is drawn', async () => {
 
 test('size, gloss and light change what is drawn', async () => {
   const bg = [0x20, 0x40, 0x60], sum = (c: number[]) => c[0] + c[1] + c[2]
-  await fresh({ view: { background: '#204060', solvent: 'show' } })
+  await fresh({ view: { background: '#204060', solvent: 'show', style: 'soft' } })
   const set = (look: object) => page.evaluate(l => window.v.set(l), look)
   // 1.2 Å below the oxygen, in a picture that is 5 Å high: outside the small ball, and inside the van der Waals ball of 1.52 Å.
   const below = [0.5, 0.5 + 1.2 / 5] as const, bond = [0.5 + (0.48 * 40) / 300, 0.5] as const
@@ -162,6 +162,14 @@ test('size, gloss and light change what is drawn', async () => {
   await set({ light: { direct: 0.2 } }); assert.ok(sum(await colour(...place)) < sum(lit) - 60)
   await set({ light: { direct: 1, color: '#00ff00' } }); assert.ok((await colour(...place))[0] < lit[0] - 40)
   assert.deepEqual(await seen(), [])
+})
+
+test('atoms have outlines unless the style is soft', async () => {
+  await fresh({ view: { background: '#204060', solvent: 'show' } })
+  // Down across the lower rim of the oxygen, 0.35 Å from the middle.
+  const darkest = async () => { let d = 999; for (let y = 0.3; y < 0.45; y += 1 / 60) d = Math.min(d, (await colour(0.5, 0.5 + y / 5)).reduce((a, b) => a + b)); return d }
+  assert.ok((await darkest()) < 60)
+  await page.evaluate(() => window.v.set({ view: { style: 'soft' } })); assert.ok((await darkest()) > 100)
 })
 
 test('surfaces are drawn in front of, behind and through each other', async () => {

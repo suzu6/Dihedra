@@ -109,3 +109,13 @@ test('van der Waals balls hide the bonds of the structure panel, and bondScale 0
   assert.ok(lines(small) > 60); assert.equal(lines(vdw), 0); assert.equal(lines(bare), 0); assert.equal(r(bare), r(small))
   assert.throws(() => draw({ spheres: 'big' }), /view.spheres/)
 })
+
+test('an outline stands out from what is far behind, is thinner before what is close, and draws the same light as the 3D view', () => {
+  const at = (z: number, x: number) => `Ar ${x} 0 ${z}\n`, t = parseAny(new TextEncoder().encode(`3\n\n${at(0, 0)}${at(-0.8, 0.3)}${at(-6, 0.6)}`))
+  const draw = (style?: string) => buildFigure(t, normalizeSpec({ view: { extent: 5, ...(style ? { style } : {}) }, figure: { panels: ['structure'] } }, t)).svg
+  const svg = draw(), all = [...svg.matchAll(/<circle cx="([\d.]+)" cy="[\d.]+" r="([\d.]+)" fill="(url|#)/g)].map(m => ({ x: +m[1], r: +m[2], ball: m[3] === 'url' }))
+  const xs = [...new Set(all.map(c => c.x))].sort((a, b) => a - b), order = all.map(c => 'front close far'.split(' ')[xs.indexOf(c.x)] + (c.ball ? '' : all.some(o => o.x === c.x && !o.ball && o.r > c.r) ? ' thin' : ' full'))
+  const place = (what: string) => order.indexOf(what)
+  assert.ok(place('far') < place('front full') && place('front full') < place('close') && place('close') < place('front thin') && place('front thin') < place('front'), order.join())
+  assert.equal(svg, draw('flat')); assert.notEqual(svg, draw('soft'))
+})
