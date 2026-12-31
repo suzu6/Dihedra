@@ -17,7 +17,7 @@ out vec2 vUv; flat out float vZ, vR; flat out vec3 vCol;
 void main(){
   vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.;
   vec3 p = uR * (aPos - uC);
-  vUv = q * (1. + (ink(aRad) + .5 * uPx) / max(aRad, 1e-6)); vZ = p.z; vR = aRad; vCol = aCol;
+  vUv = q * (1. + reach(aRad) / max(aRad, 1e-6)); vZ = p.z; vR = aRad; vCol = aCol;
   gl_Position = aRad > 0. ? vec4((p.xy + vUv * aRad) * uS, 0., 1.) : vec4(2., 2., 2., 1.);
 }`
 const BALL_F = COMMON + SHADE + `
@@ -49,7 +49,7 @@ void main(){
   vec3 a = uR * (p - uC), d = uR * e * .5, b = a + d;
   vec2 t = length(d.xy) > 1e-4 ? normalize(d.xy) : vec2(1., 0.), n = vec2(-t.y, t.x);
   vL = length(d); vD = d / max(vL, 1e-6); vA = a; vR = R; vCol = c.rgb;
-  vP = a.xy + t * mix(-R, length(d.xy) + R, q.x) + n * mix(-1., 1., q.y) * (R + ink(R) + .5 * uPx);
+  vP = a.xy + t * mix(-R, length(d.xy) + R, q.x) + n * mix(-1., 1., q.y) * (R + reach(R));
   gl_Position = vec4(vP * uS, 0., 1.);
 }`
 const STICK_F = COMMON + SHADE + `

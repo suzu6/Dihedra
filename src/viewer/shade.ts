@@ -7,6 +7,9 @@ precision highp float;
 uniform mat3 uR; uniform vec3 uC; uniform vec2 uS; uniform float uDepth;
 uniform float uLine, uPx; // Å: the widest outline, 0 without outlines, and a pixel
 float ink(float r){ r = max(r, ${INK.least}); return min(uLine, ${INK.width} * r * min(1., r / max(${INK.small} * uLine, 1e-6))); }
+// How far a square or a stick reaches beyond the rim: the outline, and half a pixel for a smooth edge. Atoms smaller than a few pixels get
+// less of that, because with many of them it is most of what the GPU has to fill.
+float reach(float r){ return ink(r) + min(.5 * uPx, .25 * r); }
 `
 export const SHADE = `
 uniform float uFlat, uPow; uniform vec3 uBg, uEdge, uAmbient, uDirect, uShine; uniform float uFog; out vec4 o;
