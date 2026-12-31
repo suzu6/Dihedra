@@ -32,7 +32,7 @@ export const label = (v: number, all: number[]): string => {
 }
 
 /** Width of a number in Arial-like fonts, per font size. */
-const digits = (l: string): number => [...l].reduce((w, c) => w + (c === '.' ? 0.278 : c === '−' ? 0.584 : 0.556), 0)
+export const textWidth = (l: string): number => [...l].reduce((w, c) => w + (c === '.' ? 0.278 : c === '−' ? 0.584 : 0.556), 0)
 
 export type Axis = { lo: number; hi: number; title: string; degrees?: boolean; ticks?: number[]; hideLabels?: boolean }
 export type Plot = { svg: string; box: Box; x: (v: number) => number; y: (v: number) => number }
@@ -51,7 +51,7 @@ export function axes(b: Box, ax: Axis, ay: Axis, fs: number, th: Theme, frame = 
   const t = (X: number, Y: number, a: string, txt: string, extra = '') => `<text x="${n2(X)}" y="${n2(Y)}" text-anchor="${a}" ${extra}>${txt}</text>`
   let wide = 0
   if (!ax.hideLabels) s += tx.map(v => t(x(v), b.y + b.h + tl + fs, 'middle', label(v, tx))).join('')
-  if (!ay.hideLabels) for (const v of ty) { const l = label(v, ty); wide = Math.max(wide, digits(l)); s += t(b.x - tl - fs * 0.25, y(v) + fs * 0.35, 'end', l) }
+  if (!ay.hideLabels) for (const v of ty) { const l = label(v, ty); wide = Math.max(wide, textWidth(l)); s += t(b.x - tl - fs * 0.25, y(v) + fs * 0.35, 'end', l) }
   if (ax.title && !ax.hideLabels) s += t(b.x + b.w / 2, b.y + b.h + tl + fs * 2.35, 'middle', ax.title)
   if (ay.title) { const X = b.x - tl - fs * (0.75 + wide), Y = b.y + b.h / 2; s += t(X, Y, 'middle', ay.title, `transform="rotate(-90 ${n2(X)} ${n2(Y)})"`) }
   return { svg: `<g fill="${th.ink}" font-size="${fs}">${s}</g>`, box: b, x, y }

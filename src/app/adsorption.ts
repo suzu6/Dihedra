@@ -1,10 +1,10 @@
 import type { Trajectory } from '../core/types.ts'
-import { ADSORPTION_DEFAULTS, adsorbed, FLAT, type Adsorbed, type Adsorption, type AdsorptionOptions, type Plan } from '../core/adsorption.ts'
+import { adsorbed, FLAT, type Adsorbed, type Adsorption, type AdsorptionOptions, type Plan } from '../core/adsorption.ts'
 import { cellWidths, invert } from '../core/cell.ts'
 import { coveragePlot, densityPlot, heightMap, tiltPlot, trackColor } from '../figure/adsorption.ts'
 import { timeAxis } from '../figure/figure.ts'
 import { n2, PAPER, type Plot } from '../figure/svg.ts'
-import { MAX_TRACKS, type Spec } from '../spec.ts'
+import { adsorptionOptions, MAX_TRACKS, newAdsorption, type Spec } from '../spec.ts'
 import type { Job, Remote } from '../viewer/remote.ts'
 
 const $ = <T extends Element = HTMLElement>(id: string): T => document.getElementById(id) as unknown as T
@@ -26,6 +26,10 @@ export const adsorptionMessage = (m: string): string => { for (const [r, s] of J
 
 type Host = {
   spec(): Spec; t(): Trajectory; ask: Remote; go(f: number): void; stop(): void; changed(): void; redraw(): void
+  /** Where the time axis starts, in pixels, so that it stands below the other plots. */
+  left(): number
+  /** Its plots against time appeared or went away. */
+  toggled(): void
   /** A surface was found on its own. `side` is the view along it, and `raw` the settings that the file was opened with. */
   found(side: number[], raw: any): void
 }
@@ -45,7 +49,7 @@ export class AdsorptionView {
 
   constructor(h: Host) {
     this.h = h
-    const o = () => (h.spec().adsorption ??= { ...ADSORPTION_DEFAULTS, track: [] })
+    const o = () => (h.spec().adsorption ??= newAdsorption())
     const change = () => { this.sync(); void this.refresh() }
     $('ads-elements').addEventListener('change', () => {
       const e = [...document.querySelectorAll<HTMLInputElement>('#ads-elements input:checked')].map(c => c.value)
@@ -57,7 +61,6 @@ export class AdsorptionView {
     input('ads-axis').addEventListener('change', () => { o().axis = input('ads-axis').value as 'auto'; change() })
     input('ads-cutoff').addEventListener('change', () => { const v = +input('ads-cutoff').value; o().cutoff = v >= 0.5 && v <= 30 ? Math.round(v * 10) / 10 : 'auto'; this.draw(); h.changed() })
     $('ads-auto').onclick = () => { o().cutoff = 'auto'; this.draw(); h.changed() }
-    input('ads-start').addEventListener('change', () => { const per = h.spec().time?.perFrame ?? 1; o().start = Math.max(0, Math.min(h.t().frames.length - 1, Math.round(+input('ads-start').value / per) || 0)); change() })
     const at = (e: PointerEvent) => { const p = this.plots[0]; if (p) h.go(((e.clientX - $('ads-time').getBoundingClientRect().left - p.box.x) / p.box.w) * (h.t().frames.length - 1)) }
     $('ads-time').addEventListener('pointerdown', e => { h.stop(); $('ads-time').setPointerCapture(e.pointerId); at(e) })
     $('ads-time').addEventListener('pointermove', e => { if (e.buttons) at(e) })
@@ -73,7 +76,7 @@ export class AdsorptionView {
     this.h.ask.ask('surface', { surface: 'auto' }).then(p => {
       if (t !== this.h.t() || this.h.spec().adsorption) return
       this.split = 'none' in p ? new Error(p.none) : p
-      if (!('none' in p)) { this.h.spec().adsorption = { ...ADSORPTION_DEFAULTS, track: [] }; this.h.found(sideView(t, p), raw) }
+      if (!('none' in p)) { this.h.spec().adsorption = newAdsorption(); this.h.found(sideView(t, p), raw) }
       this.sync(); void this.refresh()
     }, () => {})
   }
@@ -93,7 +96,7 @@ export class AdsorptionView {
 
   /** Runs the analysis again if a choice that it depends on has changed. The cutoff is not one of them. */
   refresh(): Promise<void> {
-    const o = this.h.spec().adsorption, k = o ? JSON.stringify({ ...o, cutoff: 0 }) : ''
+    const o = this.h.spec().adsorption, k = o ? JSON.stringify({ ...adsorptionOptions(this.h.spec()), cutoff: 0 }) : ''
     if (k === this.key) { this.draw(); return this.busy }
     this.key = k; this.h.redraw()
     const mine = ++this.job
@@ -107,7 +110,7 @@ export class AdsorptionView {
         this.split = 'none' in p ? new Error(p.none) : p
         this.sync(); this.h.redraw()
         if ('none' in p) throw this.split
-        this.calc = this.h.ask.ask('adsorption', { options: o }, d => { if (mine === this.job) $('ads-now').textContent = `全コマを計算中 ${Math.round(d * 100)}%` })
+        this.calc = this.h.ask.ask('adsorption', { options: adsorptionOptions(this.h.spec()) }, d => { if (mine === this.job) $('ads-now').textContent = `全コマを計算中 ${Math.round(d * 100)}%` })
         next = await this.calc
       } catch (e) { next = e as Error }
       if (mine !== this.job) return this.busy
@@ -132,11 +135,10 @@ export class AdsorptionView {
     input('ads-sides').value = o.sides
     input('ads-height').value = o.height
     if (typeof o.axis === 'string') input('ads-axis').value = o.axis; else input('ads-axis').selectedIndex = -1
-    input('ads-start').value = String(+(o.start * (this.h.spec().time?.perFrame ?? 1)).toPrecision(8))
-    $('ads-unit').textContent = this.h.spec().time?.unit ?? 'コマ目'
   }
 
-  draw(): void {
+  draw(): void { const before = this.shows(); this.paint(); if (this.shows() !== before) this.h.toggled() }
+  private paint(): void {
     const s = this.h.spec(), a = this.result
     this.plots = []; this.shown = null
     const bad = a instanceof Error ? a : !s.adsorption && this.split instanceof Error ? this.split : null
@@ -150,7 +152,7 @@ export class AdsorptionView {
     const q = (this.shown = adsorbed(a, s.adsorption.cutoff)), svg = (id: string, w: number, h: number, name: string, body: string) => { $(id).innerHTML = `<svg viewBox="0 0 ${w} ${h}" height="${h}" role="img" aria-label="${name}" font-family="inherit">${body}</svg>` }
     // Hidden while the page shows only the molecule.
     if (!$('ads-time').clientWidth) return
-    const W = $('ads-time').clientWidth, x = 58, w = W - 58 - 56, ax = timeAxis(s, a.frames)
+    const W = $('ads-time').clientWidth, x = this.h.left(), w = W - x - 56, ax = timeAxis(s, a.frames)
     this.plots = [heightMap({ x, y: 10, w, h: 200 }, a, q, ax, FS, PAPER, true), coveragePlot({ x, y: 232, w, h: 90 }, a, q, ax, FS, PAPER)]
     svg('ads-time', W, 366, '高さの分布と吸着数の時間変化。クリックでその時刻へ', this.plots.map(p => p.svg).join('') + '<path id="ads-cur" stroke="#101418" stroke-width="1.5"/>')
     const D = $('ads-density').clientWidth, box = { x: 58, y: 14, w: D - 74, h: 150 }
@@ -161,9 +163,11 @@ export class AdsorptionView {
     input('ads-cutoff').value = q.cutoff.toFixed(1)
     input('ads-auto').disabled = q.auto
     const how = a.method === 'plane' ? (a.uneven >= 0.01 && a.uneven <= FLAT ? `面積の ${(100 * a.uneven).toFixed(0)}% は基準の平面から 1 Å 以上ずれていて、そこの高さは正確ではありません。` : '') : a.uneven > FLAT ? `この表面は面積の ${(100 * a.uneven).toFixed(0)}% が平面から 1 Å 以上ずれているため、高さの代わりに最も近い表面原子までの距離で測っています。` : '高さの代わりに、最も近い表面原子までの距離で測っています。'
-    $('ads-help').textContent = `${how}破線の ${q.cutoff.toFixed(1)} Å より近い分子を「吸着」と数えます${q.auto ? '。この値は密度の1つ目の山が終わる所から自動で決めています' : ''}。平均 ${q.mean.toFixed(1)} 個、面 1 nm² あたり ${q.coverage.toPrecision(3)} 個。${a.method === 'nearest' ? '面積はセルの断面積で、段差の分は含みません。' : ''}しきい値を 0.5 Å 動かすと平均は ${q.range.map(v => v.toFixed(1)).join('〜')} 個に変わります。`
+    $('ads-help').textContent = `${how}破線の ${q.cutoff.toFixed(1)} Å より近い分子を「吸着」と数えます${q.auto ? '。この値は密度の1つ目の山が終わる所から自動で決めています' : ''}。平均 ${q.mean.toFixed(1)}${q.error === null ? '' : ` ± ${q.error.toPrecision(2)}`} 個${q.error === null ? '(値の相関が長く、誤差は見積もれません)' : ''}、面 1 nm² あたり ${q.coverage.toPrecision(3)} 個。${a.method === 'nearest' ? '面積はセルの断面積で、段差の分は含みません。' : ''}しきい値を 0.5 Å 動かすと平均は ${q.range.map(v => v.toFixed(1)).join('〜')} 個に変わります。`
     this.cursor()
   }
+  /** Whether its plots against time are on the page. */
+  shows(): boolean { return !!this.shown }
   /** Moves the time marker. Cheap enough for every frame of playback. */
   cursor(): void {
     const f = this.h.spec().frame, q = this.shown, [p, c] = this.plots

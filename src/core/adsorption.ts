@@ -5,6 +5,7 @@ import { cellVolume, cellWidths, invert, minImage, type MinImage } from './cell.
 import { findBonds } from './bonds.ts'
 import { atomicMass, covalentRadius, isMetal } from './elements.ts'
 import { formula } from './molecules.ts'
+import { blockError } from './stats.ts'
 import { NearestAtom } from './nearest.ts'
 
 /** Two sets of atoms, counted within one molecule in file order. The axis runs from the centre of one to the centre of the other. */
@@ -22,6 +23,8 @@ export type AdsorptionOptions = {
   axis: 'auto' | 'long' | 'normal' | AxisAtoms
   /** First frame of the averages. Earlier frames still show in the time plots. */
   start: number
+  /** Frame at which the averages end, not included. By default they run to the last one. */
+  stop?: number
   /**
    * What the height is. 'plane' is the distance above the mean plane of the outermost layer, which only means something on a flat surface.
    * 'nearest' is the distance from the nearest surface atom, which works on steps and rough surfaces. 'auto' takes the plane if the face is flat in the first frame.
@@ -324,6 +327,7 @@ export class AdsorptionAnalyzer {
     for (let m = 0; m + 1 < p.start.length; m++) longest = Math.max(longest, p.start[m + 1] - p.start[m])
     this.xyz = new Float64Array(3 * longest)
     if (!(o.start >= 0 && o.start < frameCount)) throw new Error(`The averages start at frame ${o.start}, but there are ${frameCount} frames.`)
+    if (o.stop !== undefined && !(o.stop > o.start)) throw new Error(`The averages end at frame ${o.stop}, before they start.`)
     const g = this.reference(first.pos, first.cell!)
     // Between two faces, no molecule is farther from the nearer one than half the gap.
     const free = g.a.pbc ? (g.a.L - (g.top - g.bottom)) / (o.sides === 'both' ? 2 : 1) : HIGH
@@ -438,7 +442,7 @@ export class AdsorptionAnalyzer {
     this.rough += g.spread
     this.change = Math.max(this.change, Math.abs(Math.sqrt(g.spread) - this.calm))
     const near = this.method === 'nearest' ? new NearestAtom(pos, plan.surface.atoms, cell, plan.surface.axis) : null, reach = LOW + bins * DZ
-    const average = f >= o.start
+    const average = f >= o.start && f < (o.stop ?? Infinity)
     let sign = 1
     const height = (m: number): number => {
       const k = this.whole(m, pos), x = this.xyz, s = plan.start[m]
@@ -529,6 +533,8 @@ export type Adsorbed = {
   /** Mean and standard deviation over the averaged frames. */
   mean: number
   sd: number
+  /** Standard error of the mean from block averages, or null when the count stays correlated for too long. */
+  error: number | null
   /** Molecules per nm² of one face. */
   coverage: number
   /** The mean count if the cutoff were 0.5 Å shorter or longer. */
@@ -542,8 +548,8 @@ export function adsorbed(a: Adsorption, cutoff: AdsorptionOptions['cutoff'] = a.
   const auto = cutoff === 'auto', c = auto ? firstLayerEnd(a) : a.method === 'nearest' ? Math.min(cutoff, +(a.low + a.bins * DZ).toFixed(1)) : cutoff
   const upto = (z: number) => Math.max(0, Math.min(a.bins, Math.round((z - a.low) / DZ)))
   const count = (z: number) => { const out = new Float64Array(a.frames), e = upto(z); for (let f = 0; f < a.frames; f++) for (let b = 0; b < e; b++) out[f] += a.counts[f * a.bins + b]; return out }
-  const n = count(c), from = a.options.start, k = Math.max(1, a.frames - from)
-  const mean = (v: Float64Array) => v.subarray(from).reduce((s, x) => s + x, 0) / k, m = mean(n)
+  const n = count(c), from = a.options.start, to = Math.min(a.frames, a.options.stop ?? Infinity), k = Math.max(1, to - from)
+  const mean = (v: Float64Array) => v.subarray(from, to).reduce((s, x) => s + x, 0) / k, m = mean(n)
   let tilt: Float64Array | null = null
   if (a.tilt) {
     const { bins, counts, max } = a.tilt, h = new Float64Array(bins), rad = (Math.PI * max) / 180
@@ -552,7 +558,7 @@ export function adsorbed(a: Adsorption, cutoff: AdsorptionOptions['cutoff'] = a.
     // A random direction points sideways more often than up: its share of a band is the band's area on the sphere.
     if (sum) tilt = h.map((v, t) => v / sum / ((Math.cos((t / bins) * rad) - Math.cos(((t + 1) / bins) * rad)) / (max === 180 ? 2 : 1)))
   }
-  return { cutoff: c, auto, count: n, mean: m, sd: Math.sqrt(n.subarray(from).reduce((s, x) => s + (x - m) ** 2, 0) / Math.max(1, k - 1)), coverage: m / a.area / a.sides, range: [mean(count(c - 0.5)), mean(count(c + 0.5))], tilt }
+  return { cutoff: c, auto, count: n, mean: m, sd: Math.sqrt(n.subarray(from, to).reduce((s, x) => s + (x - m) ** 2, 0) / Math.max(1, k - 1)), error: blockError(n.subarray(from, to)), coverage: m / a.area / a.sides, range: [mean(count(c - 0.5)), mean(count(c + 0.5))], tilt }
 }
 
 /**

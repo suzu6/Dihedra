@@ -3,7 +3,8 @@ import type { Rdf, RdfOptions } from '../core/rdf.ts'
 import { AdsorptionAnalyzer, planAdsorption, type Adsorption, type AdsorptionOptions, type Plan } from '../core/adsorption.ts'
 import { rdfFrom } from '../core/rdf.ts'
 import { findBonds } from '../core/bonds.ts'
-import { frames, type FrameSource } from '../core/source.ts'
+import { planProperties, PropertyReader, type PropertyId, type PropertyPlan } from '../core/properties.ts'
+import { frames, timing, type FrameSource } from '../core/source.ts'
 import { minImage, type MinImage } from '../core/cell.ts'
 import { chain, checkAtoms, value } from '../core/measure.ts'
 import { fromBlob } from '../read/bytes.ts'
@@ -14,8 +15,10 @@ export type Requests = {
   /** One or two files, in any order: a trajectory, and what names its atoms. */
   open: { ask: { files: { name: string; blob: Blob }[] }; answer: Opened | { needsTopology: string }; progress: number }
   frame: { ask: { index: number }; answer: { pos: Float32Array<ArrayBuffer>; cell: Cell | null; time?: number }; progress: never }
-  /** Every measurement at every frame. Progress brings the values found since the last one. */
-  series: { ask: { measurements: Measurement[] }; answer: null; progress: { from: number; values: Float64Array[] } }
+  /** What can be followed without choosing atoms. */
+  properties: { ask: null; answer: Omit<PropertyPlan, 'body'> & { body: { formula: string; atoms: number; endless: boolean } | null; time: { first: number; perFrame: number } | null }; progress: never }
+  /** Every measurement at every frame, and then every property. Progress brings the values found since the last one. */
+  series: { ask: { measurements: Measurement[]; properties?: PropertyId[] }; answer: null; progress: { from: number; values: Float64Array[] } }
   rdf: { ask: { pair: [string, string]; opts: RdfOptions }; answer: Rdf; progress: number }
   /** What is surface and what is molecule, decided from the first frame, or the reason why there is no surface. */
   surface: { ask: { surface: AdsorptionOptions['surface'] }; answer: Plan | { none: string }; progress: never }
@@ -32,6 +35,8 @@ export function serve(port: Port): void {
   let source: FrameSource | null = null, symbols: string[] = []
   const cancelled = new Set<number>()
   const plans = new Map<string, Plan | Error>()
+  let follow: PropertyPlan | null = null
+  const followed = async (s: FrameSource): Promise<PropertyPlan> => (follow ??= planProperties(s, await s.read(0)))
   const planOf = async (surface: AdsorptionOptions['surface']): Promise<Plan | Error> => {
     const k = JSON.stringify(surface), s = need()
     if (!plans.has(k)) { const f = await s.read(0); try { plans.set(k, planAdsorption(s, f.pos, f.cell, { surface })) } catch (e) { plans.set(k, e as Error) } }
@@ -47,7 +52,7 @@ export function serve(port: Port): void {
       try {
         const s = await openSource(main, { topology: names && (await readTopology(names)), onProgress: tell })
         await source?.close?.()
-        source = s; plans.clear()
+        source = s; plans.clear(); follow = null
         const { n, symbols, names: a, resnames, length, warnings } = s
         return [{ n, symbols, names: a, resnames, length, warnings, files: [main.name, ...(names ? [names.name] : [])] }]
       } catch (e) { if (e instanceof NeedsTopology) return [{ needsTopology: main.name }]; throw e }
@@ -58,14 +63,19 @@ export function serve(port: Port): void {
       const own = pos.slice()
       return [{ pos: own, cell, time }, [own.buffer]]
     },
-    async series({ measurements: ms }, tell, stop) {
-      const s = need()
+    async properties() {
+      const s = need(), { body: b, ...p } = await followed(s)
+      return [{ ...p, body: b && { formula: b.formula, atoms: b.counted, endless: b.endless }, time: await timing(s) }]
+    },
+    async series({ measurements: ms, properties = [] }, tell, stop) {
+      const s = need(), more = properties.length ? new PropertyReader(await followed(s), properties) : null
       for (const m of ms) checkAtoms(m, s.n)
-      let from = 0, got: number[][] = ms.map(() => []), last = performance.now(), cell: Cell | null | undefined, mi: MinImage = () => {}
-      const send = () => { if (got[0]?.length) tell({ from, values: got.map(g => Float64Array.from(g)) }); from += got[0]?.length ?? 0; got = ms.map(() => []); last = performance.now() }
+      let from = 0, got: number[][] = [...ms, ...properties].map(() => []), last = performance.now(), cell: Cell | null | undefined, mi: MinImage = () => {}
+      const send = () => { if (got[0]?.length) tell({ from, values: got.map(g => Float64Array.from(g)) }); from += got[0]?.length ?? 0; got = got.map(() => []); last = performance.now() }
       for await (const f of frames(s)) {
         if (f.cell !== cell) mi = minImage((cell = f.cell))
         ms.forEach((m, k) => got[k].push(value(chain(f.pos, m.atoms, mi))))
+        more?.at(f).forEach((v, k) => got[ms.length + k].push(v))
         // Lets requests for the frame on screen go first.
         if (performance.now() - last > 150) { send(); await pause(); if (stop()) return [null] }
       }
