@@ -39,6 +39,24 @@ viewer.play()
 - `pageScroll: true` leaves the wheel and vertical swipes to the page.
 - `destroy()` gives the memory and the GPU context back. Call it when the element goes away, because browsers allow only about 16 such contexts.
 
+Orbitals and densities come from a part of their own, `dihedra/meshes`, which adds about 4 kB only to pages that use it:
+
+```ts
+import { isosurface, meshes, readCube } from 'dihedra/meshes'
+
+const cube = readCube(text)                       // a Gaussian cube file, with one orbital or several
+await viewer.load(fromArrays(cube))
+viewer.set({ meshes: meshes([
+  { ...isosurface(cube.grids[0], 0.02), color: '#2f6fe0', opacity: 0.75 },
+  { ...isosurface(cube.grids[0], -0.02), color: '#e0453a', opacity: 0.75 },
+]) })
+viewer.fit()                                      // makes room for the surfaces
+```
+
+- The level has the unit of the file. A surface is open where it reaches the edge of the grid.
+- `tube(points)` is a round line, such as the path of an atom, and `meshes()` takes any other triangles too.
+- Surfaces do not move while a trajectory plays, and they are not in the SVG figure. `image()` has them.
+
 In React:
 
 ```tsx

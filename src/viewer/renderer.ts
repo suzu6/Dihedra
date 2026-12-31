@@ -2,7 +2,7 @@ import type { Scene } from '../figure/scene.ts'
 import { backdrop, type View } from '../spec.ts'
 import { fogPerAngstrom } from '../figure/scene.ts'
 import { invert } from '../core/cell.ts'
-import { channels, COMMON, program, SHADE, shine, SHINE, type Prog, type Shine } from './shade.ts'
+import { channels, COMMON, program, SHADE, shine, SHINE, type Drawing, type Painter, type Prog, type Shine } from './shade.ts'
 
 const IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1]
 
@@ -183,15 +183,17 @@ export class Renderer {
     gl.viewport(0, 0, W, H); gl.clearColor(bg[0], bg[1], bg[2], 1); gl.enable(gl.DEPTH_TEST); gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE)
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
     const k = 1 / v.extent, m = Math.min(W, H)
-    const run = (p: Prog, vao: WebGLVertexArrayObject, n: number, more?: () => void) => {
-      if (!n) return
-      gl.useProgram(p.id)
+    const camera = (p: Prog) => {
       gl.uniformMatrix3fv(p.u('uR'), true, v.rotation)
       gl.uniform3f(p.u('uC'), v.center[0], v.center[1], v.center[2]); gl.uniform2f(p.u('uS'), (k * m) / W, (k * m) / H)
       gl.uniform1f(p.u('uDepth'), this.depth); gl.uniform1f(p.u('uFlat'), v.style === 'flat' ? 1 : 0)
       gl.uniform3f(p.u('uBg'), bg[0], bg[1], bg[2]); gl.uniform1f(p.u('uFog'), fogPerAngstrom(s.t.n, v))
       shine(gl, p, this.shine)
       if (dark) gl.uniform3f(p.u('uEdge'), 0.02, 0.03, 0.04); else gl.uniform3f(p.u('uEdge'), 0.12, 0.14, 0.16)
+    }
+    const run = (p: Prog, vao: WebGLVertexArrayObject, n: number, more?: () => void) => {
+      if (!n) return
+      gl.useProgram(p.id); camera(p)
       gl.bindVertexArray(vao)
       if (more) more(); else gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n)
     }
@@ -210,8 +212,12 @@ export class Renderer {
       gl.drawArrays(gl.LINES, 0, 24)
     })
     gl.bindVertexArray(null)
+    // Last, because what is behind a surface must be there already to show through it.
+    if (this.meshes) (this.painter ??= new this.meshes.Painter(gl)).draw(this.meshes.meshes, v.rotation, camera)
   }
   shine: Shine = SHINE
+  meshes: Drawing | null = null
+  private painter: Painter | null = null
   /** Whether bonds are drawn, and the edges of the cell. */
   bonds = true
   cell = false
