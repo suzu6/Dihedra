@@ -231,3 +231,14 @@ test('the bundled MD: CO2 lies flat in a layer near 3.3 Å on graphene, and its 
   const mean = (from: number, to: number) => q.count.subarray(from, to).reduce((x, y) => x + y, 0) / (to - from)
   close(mean(60, 180), mean(180, 301), 3)
 })
+
+test('the bundled MD on a stepped surface: distances replace heights, and the count agrees with the C–Cu contacts', () => {
+  const read = (f: string) => readFileSync(new URL(`../examples/${f}`, import.meta.url)), t = parseAny(read('cu-co.dtrj'))
+  const s = normalizeSpec(JSON.parse(String(read('cu-co.json'))), t), a = adsorptionOf(t, s.adsorption), q = adsorbed(a)
+  assert.deepEqual([t.n, t.frames.length, a.species, a.method, q.count[0], q.count[500]], [472, 501, 'CO', 'nearest', 0, 13])
+  const [lx, , , , ly] = t.cells[0]!.m, near = (d: number, l: number) => d - l * Math.round(d / l)
+  // A carbon closer than 2.4 Å to a copper atom is bonded to it. No surface, layer or centre of mass is involved.
+  const contacts = (f: Float32Array) => t.symbols.filter((e, c) => e === 'C' && t.symbols.some((m, i) => m === 'Cu'
+    && Math.hypot(near(f[3 * c] - f[3 * i], lx), near(f[3 * c + 1] - f[3 * i + 1], ly), f[3 * c + 2] - f[3 * i + 2]) < 2.4)).length
+  for (const k of [0, 50, 125, 250, 375, 500]) assert.equal(q.count[k], contacts(t.frames[k]), `frame ${k}`)
+})

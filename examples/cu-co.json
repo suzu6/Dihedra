@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "frame": 500,
+  "time": { "perFrame": 0.04, "unit": "ps" },
+  "adsorption": { "species": "CO", "sides": "top", "start": 375, "track": [446, 452] },
+  "view": { "rotation": [0, 1, 0, 0, 0, 1, 1, 0, 0], "extent": 17 }
+}
