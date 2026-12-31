@@ -13,23 +13,29 @@
   },
   "exports": {
     ".": "./src/index.ts",
-    "./node": "./src/node.ts"
+    "./node": "./src/node.ts",
+    "./viewer": "./src/viewer/viewer.ts",
+    "./workers": "./src/viewer/workers.ts",
+    "./worker": "./src/viewer/worker.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --test 'test/*.test.ts'",
     "test:browser": "node --test 'test/browser/*.test.ts'",
+    "test:package": "node --test 'test/package/*.test.ts'",
     "build": "node build.mjs",
+    "build:package": "node package.mjs",
     "dev": "node build.mjs --serve",
     "bench": "node bench/bench.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "dihedra-png": "*",
     "esbuild": "^0.25.0",
     "playwright": "^1.63.0",
     "typescript": "^5.9.0"
   },
-  "optionalDependencies": {
-    "@resvg/resvg-js": "^2.6.2"
-  }
+  "workspaces": [
+    "png"
+  ]
 }

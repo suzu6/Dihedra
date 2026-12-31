@@ -10,7 +10,8 @@ export type View = {
   /** Å from the centre to the nearer edge of the picture. Smaller zooms in. */
   extent: number
   style: 'soft' | 'flat'
-  background: 'white' | 'dark'
+  /** A colour such as #f4f5f6 lets the picture blend into a page. */
+  background: 'white' | 'dark' | `#${string}`
   solvent: 'show' | 'thin' | 'hide'
   atomScale: number
   /** Write the value at this frame next to the name of each measurement. */
@@ -44,17 +45,41 @@ export const ADSORPTION_PANELS: PanelKind[] = ['heights', 'coverage', 'profile',
 export const MAX_MEASUREMENTS = 4
 export const MAX_TRACKS = 3
 
+const fail = (m: string): never => { throw new Error(m) }
+const num = (v: unknown, d: number, lo: number, hi: number, what: string): number =>
+  v === undefined ? d : typeof v === 'number' && v >= lo && v <= hi ? v : fail(`${what} must be a number from ${lo} to ${hi}.`)
+const pick = <T extends string>(v: unknown, d: T, all: readonly T[], what: string): T =>
+  v === undefined ? d : all.includes(v as T) ? (v as T) : fail(`${what} must be one of ${all.join(', ')}.`)
+const flag = (v: unknown, d: boolean, what: string): boolean => (v === undefined ? d : typeof v === 'boolean' ? v : fail(`${what} must be true or false.`))
+const vec = (v: unknown, d: number[], what: string): number[] =>
+  v === undefined ? d : Array.isArray(v) && v.length === d.length && v.every(x => Number.isFinite(x)) ? v.map(Number) : fail(`${what} must be ${d.length} numbers.`)
+export const isHex = (v: unknown): v is `#${string}` => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v)
+
+/** The view of a spec, with defaults filled in. `auto` is what to show when nothing is said, from fit(). */
+export function normalizeView(raw: unknown, auto: { center: number[]; extent: number }): View {
+  const v = (raw && typeof raw === 'object' ? raw : {}) as Record<string, any>
+  return {
+    rotation: vec(v.rotation, [1, 0, 0, 0, 1, 0, 0, 0, 1], 'view.rotation'),
+    center: vec(v.center, auto.center, 'view.center'),
+    extent: num(v.extent, auto.extent, 0.1, 1e6, 'view.extent'),
+    style: pick(v.style, 'soft', ['soft', 'flat'], 'view.style'),
+    background: isHex(v.background) ? v.background : v.background === undefined || v.background === 'white' || v.background === 'dark' ? v.background ?? 'white' : fail('view.background must be white, dark or a colour such as #f4f5f6.'),
+    solvent: pick(v.solvent, 'thin', ['show', 'thin', 'hide'], 'view.solvent'),
+    atomScale: num(v.atomScale, 1, 0.2, 4, 'view.atomScale'),
+    values: flag(v.values, true, 'view.values'),
+  }
+}
+/** The colour behind the molecule, and whether what is written on it must be light. */
+export function backdrop({ background: b }: Pick<View, 'background'>): { color: string; dark: boolean } {
+  if (b === 'dark') return { color: '#12161c', dark: true }
+  if (b === 'white') return { color: '#ffffff', dark: false }
+  const n = parseInt(b.slice(1), 16)
+  return { color: b, dark: 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) < 128 }
+}
+
 /** Fills in defaults and refuses values that would fail later. Input is untrusted: it may come from a file or an AI. */
 export function normalizeSpec(raw: unknown, t: Trajectory): Spec {
   const s = (raw && typeof raw === 'object' ? raw : {}) as Record<string, any>
-  const fail = (m: string): never => { throw new Error(m) }
-  const num = (v: unknown, d: number, lo: number, hi: number, what: string): number =>
-    v === undefined ? d : typeof v === 'number' && v >= lo && v <= hi ? v : fail(`${what} must be a number from ${lo} to ${hi}.`)
-  const pick = <T extends string>(v: unknown, d: T, all: readonly T[], what: string): T =>
-    v === undefined ? d : all.includes(v as T) ? (v as T) : fail(`${what} must be one of ${all.join(', ')}.`)
-  const flag = (v: unknown, d: boolean, what: string): boolean => (v === undefined ? d : typeof v === 'boolean' ? v : fail(`${what} must be true or false.`))
-  const vec = (v: unknown, d: number[], what: string): number[] =>
-    v === undefined ? d : Array.isArray(v) && v.length === d.length && v.every(x => Number.isFinite(x)) ? v.map(Number) : fail(`${what} must be ${d.length} numbers.`)
 
   const ms = s.measurements ?? []
   if (!Array.isArray(ms) || ms.length > MAX_MEASUREMENTS) fail(`measurements must be a list of at most ${MAX_MEASUREMENTS}.`)
@@ -81,8 +106,7 @@ export function normalizeSpec(raw: unknown, t: Trajectory): Spec {
       track: list(a.track ?? [], 'adsorption.track', x => Number.isInteger(x) && x >= 0 && x < t.n, `at most ${MAX_TRACKS} atoms`, MAX_TRACKS),
     }
   }
-  const v = s.view ?? {}, f = s.figure ?? {}
-  const auto = fit(t)
+  const f = s.figure ?? {}
   const panels = f.panels ?? (adsorption ? ['structure', ...(measurements.length ? ['timeseries'] : []), ...ADSORPTION_PANELS] : ['structure', 'timeseries', 'distribution', 'fes'])
   if (!Array.isArray(panels) || !panels.every((p: any) => PANELS.includes(p))) fail(`figure.panels may contain ${PANELS.join(', ')}.`)
   const heavy = [...new Set(t.symbols)]
@@ -94,16 +118,7 @@ export function normalizeSpec(raw: unknown, t: Trajectory): Spec {
     ...(s.time ? { time: { perFrame: num(s.time.perFrame, 1, 1e-12, 1e12, 'time.perFrame'), unit: String(s.time.unit ?? 'ps').slice(0, 12) } } : {}),
     measurements,
     ...(adsorption ? { adsorption } : {}),
-    view: {
-      rotation: vec(v.rotation, [1, 0, 0, 0, 1, 0, 0, 0, 1], 'view.rotation'),
-      center: vec(v.center, auto.center, 'view.center'),
-      extent: num(v.extent, auto.extent, 0.1, 1e6, 'view.extent'),
-      style: pick(v.style, 'soft', ['soft', 'flat'], 'view.style'),
-      background: pick(v.background, 'white', ['white', 'dark'], 'view.background'),
-      solvent: pick(v.solvent, 'thin', ['show', 'thin', 'hide'], 'view.solvent'),
-      atomScale: num(v.atomScale, 1, 0.2, 4, 'view.atomScale'),
-      values: flag(v.values, true, 'view.values'),
-    },
+    view: normalizeView(s.view, fit(t)),
     figure: {
       width: num(f.width, 178, 40, 400, 'figure.width'),
       fontSize: num(f.fontSize, 7, 4, 24, 'figure.fontSize'),

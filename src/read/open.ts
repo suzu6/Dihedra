@@ -2,7 +2,7 @@ import type { Frame, FrameSource } from '../core/source.ts'
 import { checkIndex, fromTrajectory } from '../core/source.ts'
 import { makeCell } from '../core/cell.ts'
 import { isPacked, parsePdb, unpackTrajectory, XyzReader } from '../core/parse.ts'
-import { breather, view, type ByteSource, type Progress } from './bytes.ts'
+import { breather, fromBlob, view, type ByteSource, type Progress } from './bytes.ts'
 import { decodeXtc, indexXtc } from './xtc.ts'
 import { openDcd, readDcd } from './dcd.ts'
 import { indexTrr, readTrr } from './trr.ts'
@@ -10,18 +10,12 @@ import { openLammps } from './lammps.ts'
 import { openVasp } from './vasp.ts'
 import { parseGro, parseLammpsData, parsePsf, type Topology } from './topology.ts'
 import { decode, Lines } from './text.ts'
+import { NeedsTopology } from './needs.ts'
 
+export { NeedsTopology }
 export type NamedFile = { name: string; bytes: ByteSource }
 export type OpenOptions = { /** Needed for XTC, TRR and DCD, and for a LAMMPS dump without elements. */ topology?: Topology; onProgress?: Progress }
 type Format = 'xtc' | 'trr' | 'dcd' | 'dump' | 'vasp' | 'dtrj' | 'pdb' | 'gro' | 'psf' | 'data' | 'xyz'
-
-/** The file has coordinates but does not say what the atoms are. */
-export class NeedsTopology extends Error {
-  constructor(name: string) {
-    super(`${name} holds only coordinates. Open it together with a file that names the atoms: GRO, PDB, PSF, XYZ or a LAMMPS data file.`)
-    this.name = 'NeedsTopology'
-  }
-}
 
 /** By content where the format has a signature, and by name otherwise. */
 export async function formatOf({ name, bytes }: NamedFile): Promise<Format> {
@@ -162,4 +156,22 @@ async function openGro(bytes: ByteSource, onProgress?: Progress): Promise<FrameS
     if (f.n !== g.n) throw new Error(`Frame ${index} has ${f.n} atoms, but the first frame has ${g.n}. A changing atom count is not supported.`)
     return { index, pos: f.pos, cell: makeCell(f.box), ...(time ? { time: +time } : {}) }
   })
+}
+
+/** Decides which of the files is the trajectory. A structure file is one itself, unless the other holds more than it does. */
+export async function arrange(files: NamedFile[]): Promise<{ main: NamedFile; names?: NamedFile }> {
+  if (files.length === 1) return { main: files[0] }
+  if (files.length !== 2) throw new Error('Open one file, or a trajectory together with one file that names its atoms.')
+  const rank = { xtc: 0, trr: 0, dcd: 0, dump: 1, xyz: 2, vasp: 2, dtrj: 2, pdb: 3, gro: 4, psf: 5, data: 5 }
+  const [a, b] = await Promise.all(files.map(async f => rank[await formatOf(f)]))
+  const [main, names, lead] = a <= b ? [files[0], files[1], a] : [files[1], files[0], b]
+  if (lead > 1) throw new Error(`${main.name} already says what its atoms are. Open it alone.`)
+  if (a === b) throw new Error('Both files are trajectories. Open one of them with a file that names its atoms.')
+  return { main, names }
+}
+
+/** Opens the files of one trajectory, in any order: the trajectory, and where it needs one the file that names its atoms. */
+export async function openFiles(files: { name: string; blob: Blob }[] | Iterable<File>, onProgress?: Progress): Promise<FrameSource> {
+  const { main, names } = await arrange([...files].map(f => ({ name: f.name, bytes: fromBlob('blob' in f ? f.blob : f) })))
+  return openSource(main, { topology: names && (await readTopology(names)), onProgress })
 }

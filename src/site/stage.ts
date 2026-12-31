@@ -2,8 +2,9 @@ import type { Trajectory } from '../core/types.ts'
 import type { View } from '../spec.ts'
 import { fit } from '../spec.ts'
 import { Scene } from '../figure/scene.ts'
-import { Renderer } from '../app/renderer.ts'
-import { overlaySvg, pickAt, rot, scaleOf, type Line } from '../app/view.ts'
+import { gestures } from '../viewer/gestures.ts'
+import { Renderer } from '../viewer/renderer.ts'
+import { overlaySvg, pickAt, type Line } from '../viewer/view.ts'
 
 type Options = {
   name: string
@@ -49,7 +50,14 @@ export class Stage {
     this.seek.oninput = () => { this.play(false); this.go(+this.seek.value) }
     const zoom = (k: number) => { this.view.extent = Math.max(1, Math.min(1e5, this.view.extent * k)); this.redraw(); o.onStop?.() }
     root.querySelectorAll<HTMLButtonElement>('.zoom button').forEach((b, i) => { b.onclick = () => zoom(i ? 1 / 1.25 : 1.25) })
-    this.pointer(c, zoom)
+    gestures(c, {
+      pageScroll: true, view: () => (this.scene ? this.view : undefined), changed: () => this.redraw(),
+      done: () => { if (!this.playing) this.o.onStop?.() },
+      tap: (x, y) => {
+        const i = this.o.onPick ? pickAt(c, this.scene!, this.frame, this.view, x, y) : -1
+        if (i >= 0) { this.play(false); this.o.onPick!(i); this.redraw() }
+      },
+    })
     new ResizeObserver(() => this.redraw()).observe(c)
     new IntersectionObserver(es => { this.seen = es.at(-1)!.isIntersecting; this.shownAt = this.since = 0; this.redraw() }).observe(c)
     const tick = (t: number) => { this.tick(t); requestAnimationFrame(tick) }
@@ -94,36 +102,5 @@ export class Stage {
     this.dirty = false
     this.r.draw(this.frame, this.view)
     this.over.innerHTML = overlaySvg(this.r.canvas, this.scene, this.frame, this.view, this.o.lines?.() ?? [], this.o.picked?.() ?? [], this.o.rings?.() ?? [])
-  }
-  private pointer(c: HTMLCanvasElement, zoom: (k: number) => void): void {
-    const at = new Map<number, [number, number]>()
-    let moved = 0, multi = false
-    c.addEventListener('pointerdown', e => { c.setPointerCapture(e.pointerId); if (!at.size) { moved = 0; multi = false } at.set(e.pointerId, [e.offsetX, e.offsetY]); multi ||= at.size > 1 })
-    c.addEventListener('pointermove', e => {
-      const last = at.get(e.pointerId)
-      if (!last || !this.scene) return
-      const [dx, dy] = [e.offsetX - last[0], e.offsetY - last[1]], v = this.view
-      moved += Math.abs(dx) + Math.abs(dy)
-      if (at.size === 2) {
-        const o = [...at].find(([id]) => id !== e.pointerId)![1]
-        v.extent = Math.max(1, Math.min(1e5, v.extent * (Math.hypot(last[0] - o[0], last[1] - o[1]) / Math.max(1, Math.hypot(e.offsetX - o[0], e.offsetY - o[1])))))
-      } else if (e.shiftKey) { const k = scaleOf(c, v); v.center = v.center.map((q, i) => q - (dx / k) * v.rotation[i] + (dy / k) * v.rotation[3 + i]) }
-      else if (moved > 4) v.rotation = rot(dx * 0.008, dy * 0.008, v.rotation)
-      at.set(e.pointerId, [e.offsetX, e.offsetY])
-      this.redraw()
-    })
-    const up = (e: PointerEvent) => {
-      if (!at.delete(e.pointerId) || at.size || !this.scene) return
-      if (moved > 4 || multi || e.type !== 'pointerup' || e.button) { if (!this.playing) this.o.onStop?.(); return }
-      const i = this.o.onPick ? pickAt(c, this.scene, this.frame, this.view, e.offsetX, e.offsetY) : -1
-      if (i >= 0) { this.play(false); this.o.onPick!(i); this.redraw() }
-    }
-    c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up)
-    // An ordinary wheel scrolls the page. A pinch on a touchpad arrives as a wheel with ctrl.
-    c.addEventListener('wheel', e => { if (e.ctrlKey && this.scene) { e.preventDefault(); zoom(Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.01)) } }, { passive: false })
-    c.addEventListener('keydown', e => {
-      const r = { ArrowLeft: [-0.1, 0], ArrowRight: [0.1, 0], ArrowUp: [0, -0.1], ArrowDown: [0, 0.1] }[e.key]
-      if (r && this.scene) { e.preventDefault(); this.view.rotation = rot(r[0], r[1], this.view.rotation); this.redraw() }
-    })
   }
 }

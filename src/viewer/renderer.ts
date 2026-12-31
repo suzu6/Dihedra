@@ -1,5 +1,5 @@
 import type { Scene } from '../figure/scene.ts'
-import type { View } from '../spec.ts'
+import { backdrop, type View } from '../spec.ts'
 import { fogPerAngstrom } from '../figure/scene.ts'
 import { invert } from '../core/cell.ts'
 
@@ -83,11 +83,26 @@ void main(){
   o = vec4(shade(vCol, n, z, uFlat * smoothstep(.55, .3, n.z)), 1.);
 }`
 
+// The edges of the cell: 12 lines between the 8 corners.
+const CELL_V = COMMON + `
+uniform mat3 uH;
+out float vZ;
+void main(){
+  int e = gl_VertexID >> 1, axis = e / 4, k = e % 4;
+  vec3 f = vec3(0.);
+  f[(axis + 1) % 3] = float(k & 1); f[(axis + 2) % 3] = float(k >> 1); f[axis] = float(gl_VertexID & 1);
+  vec3 p = uR * (uH * f - uC);
+  vZ = p.z; gl_Position = vec4(p.xy * uS, 0., 1.);
+}`
+const CELL_F = COMMON + `
+uniform vec3 uEdge; in float vZ; out vec4 o;
+void main(){ gl_FragDepth = clamp(.5 - vZ / (2. * uDepth), 0., 1.); o = vec4(uEdge, 1.); }`
+
 export class Renderer {
   readonly canvas: HTMLCanvasElement
   readonly gl: WebGL2RenderingContext
-  private ball: Prog; private stick: Prog
-  private ballVao: WebGLVertexArrayObject; private stickVao: WebGLVertexArrayObject
+  private ball: Prog; private stick: Prog; private box: Prog
+  private ballVao: WebGLVertexArrayObject; private stickVao: WebGLVertexArrayObject; private boxVao: WebGLVertexArrayObject
   private pos: WebGLBuffer; private rad: WebGLBuffer; private col: WebGLBuffer; private bond: WebGLBuffer
   private posTex: WebGLTexture; private colTex: WebGLTexture; private maxAtoms: number
   private scene: Scene | null = null
@@ -101,7 +116,7 @@ export class Renderer {
     const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: false })
     if (!gl) throw new Error('WebGL2 is not available in this browser.')
     this.gl = gl
-    this.ball = program(gl, BALL_V, BALL_F); this.stick = program(gl, STICK_V, STICK_F)
+    this.ball = program(gl, BALL_V, BALL_F); this.stick = program(gl, STICK_V, STICK_F); this.box = program(gl, CELL_V, CELL_F)
     const buf = () => gl.createBuffer()!
     ;[this.pos, this.rad, this.col, this.bond] = [buf(), buf(), buf(), buf()]
     const tex = () => {
@@ -119,6 +134,7 @@ export class Renderer {
     attr(this.pos, 0, 3); attr(this.rad, 1, 1); attr(this.col, 2, 3, gl.UNSIGNED_BYTE, true)
     this.stickVao = gl.createVertexArray()!; gl.bindVertexArray(this.stickVao)
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bond); gl.enableVertexAttribArray(0); gl.vertexAttribIPointer(0, 2, gl.UNSIGNED_INT, 0, 0); gl.vertexAttribDivisor(0, 1)
+    this.boxVao = gl.createVertexArray()!
     gl.bindVertexArray(null)
   }
 
@@ -177,7 +193,7 @@ export class Renderer {
     }
     this.resize()
     const { width: W, height: H } = this.canvas
-    const dark = v.background === 'dark', bg = dark ? [18 / 255, 22 / 255, 28 / 255] : [1, 1, 1]
+    const { dark, color } = backdrop(v), rgb = parseInt(color.slice(1), 16), bg = [rgb >> 16, (rgb >> 8) & 255, rgb & 255].map(c => c / 255), cell = s.t.cells[frame]
     gl.viewport(0, 0, W, H); gl.clearColor(bg[0], bg[1], bg[2], 1); gl.enable(gl.DEPTH_TEST); gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE)
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
     const k = 1 / v.extent, m = Math.min(W, H)
@@ -192,8 +208,8 @@ export class Renderer {
       gl.bindVertexArray(vao)
       if (more) more(); else gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n)
     }
-    run(this.ball, this.ballVao, s.t.n); run(this.stick, this.stickVao, this.sticks, () => {
-      const p = this.stick, cell = s.t.cells[frame]
+    run(this.ball, this.ballVao, s.t.n); if (this.bonds) run(this.stick, this.stickVao, this.sticks, () => {
+      const p = this.stick
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.colTex); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.posTex)
       gl.uniform1i(p.u('uPos'), 0); gl.uniform1i(p.u('uCol'), 1)
       // Row vectors in memory are the columns that GLSL expects, so H turns fractions into Å, and the inverse turns Å into fractions.
@@ -201,8 +217,16 @@ export class Renderer {
       gl.uniform3fv(p.u('uPbc'), cell ? cell.pbc.map(Number) : [0, 0, 0])
       for (const end of [0, 1]) { gl.uniform1i(p.u('uEnd'), end); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.sticks) }
     })
+    if (this.cell && cell) run(this.box, this.boxVao, 1, () => {
+      gl.uniformMatrix3fv(this.box.u('uH'), false, cell.m)
+      if (dark) gl.uniform3f(this.box.u('uEdge'), 0.62, 0.68, 0.74); else gl.uniform3f(this.box.u('uEdge'), 0.35, 0.41, 0.48)
+      gl.drawArrays(gl.LINES, 0, 24)
+    })
     gl.bindVertexArray(null)
   }
+  /** Whether bonds are drawn, and the edges of the cell. */
+  bonds = true
+  cell = false
   /** Half the depth range in Å. Set it to the size of the system. */
   depth = 100
 

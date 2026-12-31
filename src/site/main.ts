@@ -11,7 +11,7 @@ import { Scene } from '../figure/scene.ts'
 import { esc, n2, PAPER, type Plot, type Theme } from '../figure/svg.ts'
 import { prepareSave, save, toPng } from '../app/export.ts'
 import { platinumWater, platinumWaterBonds } from '../app/bench.ts'
-import { rot } from '../app/view.ts'
+import { rot } from '../viewer/view.ts'
 import { Stage } from './stage.ts'
 
 const $ = <T extends Element = HTMLElement>(id: string): T => document.getElementById(id) as unknown as T

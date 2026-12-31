@@ -1,0 +1,13 @@
+{
+  "name": "dihedra-png",
+  "version": "0.0.1",
+  "description": "What Dihedra needs to write PNG and GIF files without a browser: a renderer and fonts.",
+  "type": "module",
+  "license": "MIT AND OFL-1.1",
+  "private": true,
+  "exports": { "types": "./index.d.ts", "default": "./index.js" },
+  "files": ["index.js", "index.d.ts", "fonts"],
+  "dependencies": {
+    "@resvg/resvg-js": "^2.6.2"
+  }
+}

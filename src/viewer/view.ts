@@ -1,5 +1,5 @@
 import type { Trajectory } from '../core/types.ts'
-import type { View } from '../spec.ts'
+import { backdrop, fit, type View } from '../spec.ts'
 import type { Scene } from '../figure/scene.ts'
 import { chain, value } from '../core/measure.ts'
 import { minImage } from '../core/cell.ts'
@@ -41,21 +41,30 @@ export function pickAt(c: Size, scene: Scene, frame: number, v: View, x: number,
 export type Line = { atoms: number[]; color?: string; label: string }
 /** SVG on top of the 3D picture: measured chains with their values, rings around followed molecules, and numbers on picked atoms. */
 export function overlaySvg(c: Size, scene: Scene, frame: number, v: View, lines: Line[], picked: number[], rings: { atoms: ArrayLike<number>; color: string }[]): string {
-  const t: Trajectory = scene.t, p = t.frames[frame], mi = minImage(t.cells[frame]), dark = v.background === 'dark', k = scaleOf(c, v)
-  const halo = dark ? '#12161c' : '#ffffff', ink = dark ? '#ffffff' : '#101418'
+  const t: Trajectory = scene.t, p = t.frames[frame], mi = minImage(t.cells[frame]), { dark, color: halo } = backdrop(v), k = scaleOf(c, v)
+  const ink = dark ? '#ffffff' : '#101418'
   const at = (i: number) => project(c, v, [p[3 * i], p[3 * i + 1], p[3 * i + 2]])
   const text = (x: number, y: number, s: string, size = 15) => `<text x="${n2(x)}" y="${n2(y)}" text-anchor="middle" font-size="${n2(size)}" font-weight="700" fill="${ink}" stroke="${halo}" stroke-width="5" stroke-linejoin="round" paint-order="stroke">${esc(s)}</text>`
-  const ring = (i: number, color: string) => { const q = at(i); return `<circle cx="${n2(q[0])}" cy="${n2(q[1])}" r="${n2(scene.radius(i, v) * k + 4)}" fill="none" stroke="${color}" stroke-width="3"/>` }
+  const ring = (i: number, color: string) => { const q = at(i); return `<circle cx="${n2(q[0])}" cy="${n2(q[1])}" r="${n2(scene.radius(i, v) * k + 4)}" fill="none" stroke="${esc(color)}" stroke-width="3"/>` }
   let s = ''
   for (const m of rings) for (const i of Array.from(m.atoms)) s += ring(i, m.color)
   const labels: { at: [number, number]; text: string }[] = []
   ;[...lines, ...(picked.length > 1 ? [{ atoms: picked, label: '', color: ink }] : [])].forEach((m, i) => {
     const pts = chain(p, m.atoms, mi), q = pts.map(a => project(c, v, a))
-    s += `<path d="M${q.map(a => `${n2(a[0])} ${n2(a[1])}`).join('L')}" fill="none" stroke="${m.color ?? `var(--s${i})`}" stroke-width="4" stroke-linecap="round" stroke-dasharray="9 7" stroke-dashoffset="${i < lines.length ? i * 8 : 0}"/>`
+    s += `<path d="M${q.map(a => `${n2(a[0])} ${n2(a[1])}`).join('L')}" fill="none" stroke="${esc(m.color ?? `var(--s${i})`)}" stroke-width="4" stroke-linecap="round" stroke-dasharray="9 7" stroke-dashoffset="${i < lines.length ? i * 8 : 0}"/>`
     labels.push({ at: anchor(q), text: labelText(m, value(pts), v.values) })
   })
   picked.forEach((a, i) => { const q = at(a); s += ring(a, ink) + text(q[0], q[1] + 5, String(i + 1)) })
   const { clientWidth: w, clientHeight: h } = c
   placeLabels(labels, { x: 6, y: 6, w: w - 12, h: h - 12 }, 15).forEach((l, i) => { if (l) s += text(l.x, l.y, labels[i].text, l.size) })
   return s
+}
+
+/** The first view of a scene, where `raw` does not say it. A surface is seen from the side, with the normal upwards, as in most papers. */
+export function firstView(scene: Scene, raw: { rotation?: unknown; extent?: unknown } = {}): Partial<View> {
+  const slab = scene.metal.includes(1)
+  return {
+    ...(slab && !raw.rotation ? { rotation: rot(0.35, 0.12, [1, 0, 0, 0, 0, 1, 0, -1, 0]) } : {}),
+    ...(raw.extent ? {} : fit(scene.t, !slab && scene.water.includes(1) && scene.water.includes(0) ? i => !scene.water[i] : undefined)),
+  }
 }
